@@ -142,7 +142,7 @@ async def ping_loop(websocket: WebSocket) -> None:
         while True:
             await asyncio.sleep(settings.terminal_ping_interval)
             await websocket.send_json({"type": "ping"})
-    except (OSError, RuntimeError, ValueError):
+    except (OSError, RuntimeError, ValueError, WebSocketDisconnect):
         pass
 
 
