@@ -5,7 +5,7 @@ missing rules gracefully without failing.
 """
 
 import unittest
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, List, Optional, Type
 from unittest.mock import Mock, patch, MagicMock, PropertyMock
 
 from mniplab.nodelib import RULE_PRESENT_SENTINEL, MasqueradeNAT, TransitNAT
@@ -253,15 +253,18 @@ class MasqueradeNATSealingRuleTests(unittest.TestCase):
     rule, the ``ip rule`` and the table's link route — with the table id
     equal to the mark and the zone equal to the mark's Lab base
     (``mark >> 8``); the keyed sweep and the host-wide cleanup derive the
-    deletions for all of them from the one mangle line.
+    deletions for all of them from the one mangle line. The filter FORWARD
+    accept for the mark is part of the same set, so a Docker host's DROP
+    policy cannot drop the Gateway's traffic.
     """
 
     MARK = 0x123401  # Lab base 0x1234
     ZONE = MARK >> 8
     INTF = 'k01-nat1-eth0'
 
-    def _nat(self, subnet: Optional[str] = '100.64.0.0/24') -> MasqueradeNAT:
-        nat = object.__new__(MasqueradeNAT)
+    def _nat(self, subnet: Optional[str] = '100.64.0.0/24',
+             cls: Type[MasqueradeNAT] = MasqueradeNAT) -> MasqueradeNAT:
+        nat = object.__new__(cls)
         nat.name = 'nat1'
         nat._mark = self.MARK
         nat._local_intf_name = self.INTF
@@ -273,6 +276,10 @@ class MasqueradeNATSealingRuleTests(unittest.TestCase):
         nat._peer_intf_name = None
         nat.cmd = Mock(return_value='')
         return nat
+
+    def _forward_accept(self, action: str) -> str:
+        """The filter FORWARD accept for this mark; ``I`` inserts it, ``D`` deletes it."""
+        return f'iptables -t filter -{action} FORWARD -m connmark --mark {self.MARK} -j ACCEPT'
 
     def _sealing_rules(self, action: str) -> List[str]:
         mark, zone, intf = self.MARK, self.ZONE, self.INTF
@@ -293,6 +300,7 @@ class MasqueradeNATSealingRuleTests(unittest.TestCase):
 
         for rule in self._sealing_rules('A'):
             self.assertIn(rule, installed)
+        self.assertIn(self._forward_accept('I'), installed)
         self.assertIn(f'ip rule add fwmark {self.MARK} lookup {self.MARK}', installed)
         self.assertIn(f'ip route add 100.64.0.0/24 dev {self.INTF} table {self.MARK}', installed)
 
@@ -302,8 +310,60 @@ class MasqueradeNATSealingRuleTests(unittest.TestCase):
 
         for rule in self._sealing_rules('D'):
             self.assertTrue(any(rule in cmd for cmd in removed), rule)
+        self.assertIn(self._forward_accept('D'), removed)
         self.assertIn(f'ip rule del fwmark {self.MARK} lookup {self.MARK}', removed)
         self.assertIn(f'ip route flush table {self.MARK}', removed)
+
+    def test_forward_accept_is_inserted_not_appended(self) -> None:
+        """A Docker host's own FORWARD rules come after the accept, so ``-I`` not ``-A``."""
+        nat = self._nat()
+
+        nat._configure_stage2_masquerade()
+        installed = [call[0][0] for call in nat.cmd.call_args_list]
+
+        self.assertIn(self._forward_accept('I'), installed)
+        self.assertFalse(any('-t filter -A FORWARD' in cmd for cmd in installed), installed)
+
+    def test_forward_accept_removal_is_a_noop_when_absent(self) -> None:
+        nat = self._nat()
+
+        nat._remove_forward_accept_rule()
+        issued = [call[0][0] for call in nat.cmd.call_args_list]
+
+        self.assertFalse(any('-t filter -D FORWARD' in cmd for cmd in issued), issued)
+
+    def test_forward_accept_removal_twice_deletes_once(self) -> None:
+        nat = self._nat()
+        present = [True]
+
+        def fake_cmd(cmd: str) -> str:
+            if '-t filter -C FORWARD' in cmd:
+                return RULE_PRESENT_SENTINEL if present[0] else ''
+            if '-t filter -D FORWARD' in cmd:
+                present[0] = False
+            return ''
+
+        nat.cmd = Mock(side_effect=fake_cmd)
+        nat._remove_forward_accept_rule()
+        nat._remove_forward_accept_rule()
+        issued = [call[0][0] for call in nat.cmd.call_args_list]
+
+        self.assertEqual([cmd for cmd in issued if '-t filter -D FORWARD' in cmd],
+                         [self._forward_accept('D')])
+
+    def test_transit_gateway_inserts_and_removes_forward_accept_through_stage2(self) -> None:
+        """TransitNAT inherits Stage 2, so its Gateway's traffic is accepted too."""
+        nat = self._nat(cls=TransitNAT)
+        nat._downstream_states = []
+
+        nat._configure_stage2_masquerade()
+        self.assertIn(self._forward_accept('I'), [call[0][0] for call in nat.cmd.call_args_list])
+
+        nat.cmd = Mock(side_effect=lambda cmd: RULE_PRESENT_SENTINEL if '-C' in cmd else '')
+        nat.cleanup_rules()
+        removed = [call[0][0] for call in nat.cmd.call_args_list]
+
+        self.assertIn(self._forward_accept('D'), removed)
 
     def test_no_link_subnet_installs_no_policy_rule(self) -> None:
         """Without a link route there is no table to send marked replies to."""
@@ -321,6 +381,7 @@ class MasqueradeNATSealingRuleTests(unittest.TestCase):
         mark, zone, intf = self.MARK, self.ZONE, self.INTF
         return [
             f'iptables -t nat -D POSTROUTING -m mark --mark {mark} -j MASQUERADE',
+            self._forward_accept('D'),
             f'iptables -t raw -D PREROUTING -i {intf} -j CT --zone-orig {zone}',
             f'iptables -t mangle -D PREROUTING -i {intf} -j CONNMARK --save-mark',
             f'iptables -t mangle -D PREROUTING ! -i {intf} -m connmark --mark {mark} -j CONNMARK --restore-mark',
@@ -370,6 +431,8 @@ class MasqueradeNATSealingRuleTests(unittest.TestCase):
         self.assertIn(f'iptables -t mangle -D {ours[len("-A "):]}', commands_run)
         for deletion in self._derived_deletions():
             self.assertIn(deletion, commands_run)
+        filter_deletes = [cmd for cmd in commands_run if '-t filter -D' in cmd]
+        self.assertEqual(filter_deletes, [self._forward_accept('D')], commands_run)
         self.assertFalse(any(' -i eth0 ' in cmd for cmd in commands_run), commands_run)
         self.assertNotIn('ip rule show', commands_run)
         self.assertNotIn('iptables -t raw -S PREROUTING', commands_run)

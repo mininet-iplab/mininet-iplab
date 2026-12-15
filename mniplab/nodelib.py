@@ -27,6 +27,9 @@ IPTABLES_TABLE_RAW = 'raw'
 IPTABLES_CHAIN_POSTROUTING = 'POSTROUTING'
 IPTABLES_CHAIN_PREROUTING = 'PREROUTING'
 IPTABLES_ACTION_MASQUERADE = 'MASQUERADE'
+IPTABLES_ACTION_ACCEPT = 'ACCEPT'
+IPTABLES_TABLE_FILTER = 'filter'
+IPTABLES_CHAIN_FORWARD = 'FORWARD'
 
 # 'iptables -C' reports existence via exit status and prints nothing to
 # stdout, so presence is echoed as this sentinel for cmd() to return.
@@ -55,6 +58,14 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
     ``iptables mangle PREROUTING``, then masquerades all marked packets in
     ``iptables nat POSTROUTING``.  This approach is source-IP agnostic: it
     works regardless of the customer prefixes carried through the FRR routers.
+
+    A host that runs Docker sets the filter ``FORWARD`` policy to DROP and
+    accepts only its own bridges' traffic, so a Gateway in that network would
+    have its Lab's packets dropped before they are masqueraded. The Gateway
+    therefore inserts one ``FORWARD`` ACCEPT matching its connection mark at
+    the top of the chain. It admits both directions of this Gateway's
+    connections and nothing else, and it is removed with the Gateway's other
+    rules.
 
     To seal its Lab on a shared NAT link subnet, the Gateway isolates its
     traffic in the root namespace with policy routing and conntrack zones:
@@ -118,9 +129,9 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
         """Build iptables command string.
         
         Args:
-            action: 'A' (append) or 'D' (delete)
-            table: iptables table name ('nat', 'mangle')
-            chain: iptables chain name ('PREROUTING', 'POSTROUTING')
+            action: 'A' (append), 'I' (insert at the top) or 'D' (delete)
+            table: iptables table name ('raw', 'mangle', 'nat', 'filter')
+            chain: iptables chain name ('PREROUTING', 'OUTPUT', 'POSTROUTING', 'FORWARD')
             rule: iptables rule specification
             
         Returns:
@@ -314,6 +325,29 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
             rule, f'marked masquerade rule (mark={self._mark})'
         )
 
+    def _forward_accept_rule(self) -> str:
+        """Return the rule spec of the filter FORWARD accept for this mark."""
+        return f'-m connmark --mark {self._mark} -j {IPTABLES_ACTION_ACCEPT}'
+
+    def _add_forward_accept_rule(self) -> None:
+        """Insert the filter FORWARD accept for this Gateway's connection mark.
+
+        Inserted (``-I``) at the top of the chain, so a host's own FORWARD
+        rules never see this Gateway's traffic. The rule is keyed on the mark
+        alone, so the Gateway's connections are accepted in both directions.
+        """
+        rule = self._forward_accept_rule()
+        cmd = self._build_iptables_cmd('I', IPTABLES_TABLE_FILTER, IPTABLES_CHAIN_FORWARD, rule)
+        self.cmd(cmd)
+
+    def _remove_forward_accept_rule(self) -> None:
+        """Remove the filter FORWARD accept for this Gateway's mark (idempotent)."""
+        rule = self._forward_accept_rule()
+        self._remove_rule_if_present(
+            self, IPTABLES_TABLE_FILTER, IPTABLES_CHAIN_FORWARD,
+            rule, f'forward accept rule (mark={self._mark})'
+        )
+
     def _enable_ip_forwarding(self) -> None:
         """Claim root IP forwarding; the first claim on the host turns it on."""
         self._ip_forward_holder = ip_forward_holder(self._lab_key, self.name)
@@ -378,6 +412,7 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
             self._add_connmark_save_rule(self._local_intf_name)
             self._add_connmark_restore_rule(self._local_intf_name)
             self._add_marked_masquerade_rule()
+            self._add_forward_accept_rule()
             self._add_policy_route(self._local_intf_name)
             logger.debug('%s: NAT masquerade active on %s (mark=%d, subnet=%s)', self.name, self._local_intf_name, self._mark, self.nat_subnet or 'any')
 
@@ -388,6 +423,7 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
             self._remove_connmark_save_rule(self._local_intf_name)
             self._remove_connmark_restore_rule(self._local_intf_name)
             self._remove_marked_masquerade_rule()
+            self._remove_forward_accept_rule()
             self._remove_policy_route()
             # The mark rule last: the sweeps derive every rule above from
             # it, so a stop cut short here still leaves them findable.

@@ -442,9 +442,10 @@ def _parse_nat_mark_rule(args: List[str]) -> Optional[Tuple[str, int]]:
 def _delete_nat_sealing_rules(intf: str, mark: int) -> None:
     """Delete everything an Internet Gateway's mark rule implies, from that rule's pair.
 
-    The masquerade rule, the conntrack zone, the three CONNMARK rules, the
-    policy rule and its table are all named by the mark and the veth, so
-    the mark rule alone is enough to find and remove them.
+    The masquerade rule, the filter FORWARD accept, the conntrack zone, the
+    three CONNMARK rules, the policy rule and its table are all named by the
+    mark and the veth, so the mark rule alone is enough to find and remove
+    them.
 
     Args:
         intf: The Gateway's Lab-facing veth.
@@ -453,6 +454,8 @@ def _delete_nat_sealing_rules(intf: str, mark: int) -> None:
     mark_str = str(mark)
     _run_command_silent(['iptables', '-t', 'nat', '-D', 'POSTROUTING',
                          '-m', 'mark', '--mark', mark_str, '-j', 'MASQUERADE'])
+    _run_command_silent(['iptables', '-t', 'filter', '-D', 'FORWARD',
+                         '-m', 'connmark', '--mark', mark_str, '-j', 'ACCEPT'])
     _run_command_silent(['iptables', '-t', 'raw', '-D', 'PREROUTING',
                          '-i', intf, '-j', 'CT', '--zone-orig', str(mark >> 8)])
     _run_command_silent(['iptables', '-t', 'mangle', '-D', 'PREROUTING',

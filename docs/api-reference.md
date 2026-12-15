@@ -452,6 +452,9 @@ def addTransit(name: str, downstream=None, subnet: Optional[str] = None, **param
 - The Gateway's address goes on its Link end, like any other Interface's;
   `subnet` is metadata only.
 
+Either form accepts its own connections in the host's `FORWARD` chain, so a
+host whose `FORWARD` policy is DROP (as Docker sets it) does not block them.
+
 Unlike Mininet's `addNAT`, ours takes no `connect=`: it does not link itself to
 a Node, so you add the Link yourself and give both static addresses, the
 Router's end and the Gateway's. It is IPv4 only.
