@@ -34,9 +34,9 @@ or SDN controllers; for those, use Mininet itself.
 
 Mininet-IPLab runs in a container, but two things must be true of the **host** first:
 
-- A **64-bit Linux host** with Docker Engine and Docker Compose. On macOS or
-  Windows that host is a Linux VM (OrbStack, Docker Desktop, WSL2), and the
-  requirements below apply to the VM
+- A **64-bit Linux host** with Docker Engine and Docker Compose 2.23.1 or later.
+  On macOS or Windows that host is a Linux VM (OrbStack, Docker Desktop, WSL2),
+  and the requirements below apply to the VM
 - **Open vSwitch kernel modules loaded on the host.** Containers cannot supply kernel
   modules, so this must be done on the machine itself:
 
@@ -61,9 +61,9 @@ Mininet-IPLab runs in a container, but two things must be true of the **host** f
 
 - **macOS on Apple silicon, with OrbStack** (arm64): every Lab, and the
   integration and browser test suites
-- **GitHub's Ubuntu 24.04 runner** (amd64): lint, type checks and the unit suite,
-  in the Mininet-IPLab image. Running Labs, the integration suite and the browser
-  suite have not yet been run on amd64
+- **Ubuntu 24.04 on amd64**: Labs, and the integration and browser test suites.
+  GitHub's runner also runs lint, type checks and the unit suite on every change,
+  in the Mininet-IPLab image
 
 Other 64-bit Linux hosts that meet the requirements above should work but are
 untested; reports are welcome.
@@ -180,8 +180,8 @@ evaluation on one host.
 
 > The web server listens on `0.0.0.0:8050` unless `--web-host` / `--web-port` or
 > `MNIPLAB_HOST` / `MNIPLAB_PORT` in `.env` say otherwise; a flag wins over `.env`.
-> Docker Compose publishes only port 8050, so another port also needs the `ports:`
-> mapping in `docker-compose.yml` changed.
+> Docker Compose publishes port 8050 for the Web UI and UDP 4789 for VXLAN Uplinks,
+> so another port also needs the `ports:` mapping in `docker-compose.yml` changed.
 
 > Running `python3 examples/...` directly on your host only works if Mininet, FRR and Open
 > vSwitch are installed there. See [docs/install.md](docs/install.md#running-on-a-host-without-the-container).
@@ -219,6 +219,9 @@ And 6 more, from BGP path selection to NAT and VLANs, in [`examples/`](examples/
   included. Logins keep Groups apart; they do not keep Learners out of the
   Instructor's account. Run a class only with Learners you would trust with
   the machine.
+- **VXLAN Uplinks are unencrypted.** Docker Compose publishes UDP 4789 on every
+  interface of the host, so run it on a network you trust, or remove that `ports:`
+  line if you use no Uplinks. See [docs/install.md](docs/install.md#ports-for-vxlan-uplinks).
 
 Copy `.env.example` to `.env` and set your own values before sharing access:
 

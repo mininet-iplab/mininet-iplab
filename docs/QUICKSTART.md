@@ -188,7 +188,7 @@ python3 examples/ospf-lab.py --enable-web --web-port 8080
 
 Without `--web-port`, the port comes from `MNIPLAB_PORT` in `.env`, else 8050
 (`--web-host` and `MNIPLAB_HOST` work the same way for the bind address). With
-Docker Compose only port 8050 is published, so a custom port also needs the
+Docker Compose only port 8050 is published for the Web UI, so a custom port also needs the
 `ports:` mapping in `docker-compose.yml` changed.
 
 You'll see, among the startup lines:
@@ -616,7 +616,7 @@ python3 examples/static-lab.py --enable-web --web-port 8888
 ```
 
 With Docker Compose, also change the `ports:` mapping in `docker-compose.yml`:
-only port 8050 is published to the host.
+only port 8050 is published for the Web UI.
 
 **Problem 2**: Web server didn't start properly
 

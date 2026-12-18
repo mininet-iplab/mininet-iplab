@@ -26,7 +26,8 @@ and the requirements below apply to *that* VM, not to macOS or Windows.
 
 Mininet's switches are Open vSwitch bridges. Without the kernel module, a lab that
 declares a switch **stops at `addSwitch` with a `NetworkError`** naming this cause
-(plain Mininet's switch setup would block instead, with no error at all).
+(plain Mininet's switch setup would block instead, with no error at all). A
+Cross-connect is an Open vSwitch bridge too, so the first connect of a Cross-connect needs the same module; a Lab with an External Interface starts without it and stays not connected until then.
 
 ```bash
 lsmod | grep openvswitch     # is it loaded?
@@ -51,14 +52,16 @@ If `modprobe` reports the module is missing, install the package on the **host**
 Both `docker-compose.yml` and `.devcontainer/devcontainer.json` bind-mount
 `/lib/modules` read-only so the container can see the host's modules. **Keep that mount.**
 
-> Only labs that create switches need Open vSwitch. Router-only labs — including
-> `examples/static-lab.py` — run without it. `examples/ospf-lab.py` and
-> `examples/vlan-lab.py` do use switches.
+> Only labs that create switches, and connect to a Cross-connect, need Open vSwitch.
+> Router-only labs — including `examples/static-lab.py` — run without it, and so does
+> a lab with an External Interface until that interface is connected. `examples/ospf-lab.py`
+> and `examples/vlan-lab.py` do use switches.
 
 ### 3. Docker
 
-Docker Engine and the Compose plugin. The container runs `privileged` with `NET_ADMIN` and
-`SYS_ADMIN`, which Mininet needs to create network namespaces.
+Docker Engine and the Compose plugin, version 2.23.1 or later (`docker compose version`):
+an older one refuses the inline `configs` in the Compose files. The container runs
+`privileged` with `NET_ADMIN` and `SYS_ADMIN`, which Mininet needs to create network namespaces.
 
 ---
 
@@ -78,6 +81,57 @@ Then open `http://localhost:8050`.
 
 Before sharing access, copy `.env.example` to `.env` and set your own credentials — see
 [web-ui.md](web-ui.md).
+
+### Ports for VXLAN Uplinks
+
+A Cross-connect can have **Uplinks**: VXLAN tunnels, each to another
+Mininet-IPLab server or to real equipment. The tunnel is UDP, and both ends must reach each
+other's UDP port directly. The Compose file publishes `4789/udp` for that. On a
+host that is not Compose, open UDP 4789 in its firewall, and in any container or
+NAT in front of the server, or use another port on both ends:
+
+- **Several Uplinks on one server** can share one port: give each its own VNI.
+  Each Uplink's far end is told apart by its far end, port and VNI.
+- **A second server on the same host** (another Compose instance) needs its own
+  UDP port: publish, say, `4790/udp` for it, and give its Uplinks that port.
+- **Where 4789 is taken** (Docker's own overlay networks use it), publish
+  `14789/udp` instead, give the Uplink the port `14789`, and have the far end use
+  the same port.
+- **Behind a NAT** (Docker, OrbStack, a cloud VM), type the address the far end
+  sends to into **Server settings**, on the **Network** tab: the address of this
+  machine as the far end reaches it, not the server's own. Nothing is detected for
+  you, and **Add Uplink…** stays disabled until an address is set. The server uses
+  the address as the tunnel's local end only when the host holds it, so a NAT that
+  does not put it on the host is fine. A deployment that must fix the address can
+  export `MNIPLAB_UPLINK_ADDRESS` instead; the Network tab then shows it read-only.
+
+VXLAN is **unencrypted**: anyone on the path can read and inject frames. Use it
+on a network you trust, or inside a VPN you already run. The default Compose file
+publishes `4789/udp` on every interface of the host, which assumes such a network,
+as a teaching or research lab usually is.
+
+### Host network mode
+
+Where Uplinks and Internet Gateways should use the Host machine's own interfaces,
+with no Docker NAT in between, start the server with the host-mode file on top of
+the default one:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.host.yml up -d
+```
+
+The container then shares the Host machine's network and is privileged in it, so
+run **one host-mode server per Host machine**. On every start the server sweeps
+what an earlier run left behind, and in host mode that sweep reaches the Host
+machine's own Cross-connect bridges, Uplink devices and their firewall rules: a
+second host-mode server on the same machine would lose its Uplinks whenever the
+first one restarts. To run several servers on one machine, use the default
+Compose mode, each with its own UDP port. Plain `docker compose up -d` always
+starts the default mode. The tunnel's MTU is 1450
+over an IPv4 path and 1430 over IPv6, so the Cross-connect's External Interfaces
+are clamped to match. If the path runs over a VPN that adds more overhead, the
+Instructor can give the Uplink a smaller MTU (1280 up to the family default), and
+the far end must match it.
 
 ---
 

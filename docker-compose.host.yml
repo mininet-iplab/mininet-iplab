@@ -1,0 +1,33 @@
+# Host-network mode: the Lab container shares the Host machine's network,
+# so Uplinks and Internet Gateways use the host's own interfaces. Start with
+#   docker compose -f docker-compose.yml -f docker-compose.host.yml up -d
+services:
+  mniplab:
+    network_mode: host
+    ports: !reset []
+    hostname: !reset null
+    # PID 1 shell: create the inner dockerd's bridge, run serve as a child,
+    # forward TERM/INT, then delete the bridge once serve has exited. The
+    # bridge needs an address, or dockerd gives it 172.17.0.1/16, so it
+    # gets a link-local /30 that no Lab uses.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        ip link show mni-docker0 >/dev/null 2>&1 ||
+        { ip link add mni-docker0 type bridge &&
+          ip addr add 169.254.0.1/30 dev mni-docker0 &&
+          ip link set mni-docker0 up; };
+        /usr/local/bin/entrypoint.sh "$$@" & child=$$!;
+        trap 'kill -TERM $$child 2>/dev/null' TERM INT;
+        while :; do wait $$child; rc=$$?; kill -0 $$child 2>/dev/null || break; done;
+        ip link del mni-docker0 2>/dev/null; exit $$rc
+      - entrypoint
+    command: ["python", "-m", "mniplab", "serve"]
+    stop_grace_period: 60s
+
+# Sharing the host's network, the nested daemon would delete the host's
+# docker0 with "bridge": "none", so it gets the unused mni-docker0 instead.
+configs:
+  inner-daemon:
+    content: '{"bridge": "mni-docker0", "iptables": false, "ip6tables": false}'

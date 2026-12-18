@@ -22,7 +22,7 @@ Open your browser to **http://localhost:8050** (default) and login with:
 
 `--enable-web` and `serve` both listen where `--web-host` / `--web-port` say, else where
 `MNIPLAB_HOST` / `MNIPLAB_PORT` in `.env` say, else on `0.0.0.0:8050`. Docker
-Compose publishes only port 8050, so another port also needs the `ports:`
+Compose publishes only port 8050 for the Web UI, so another port also needs the `ports:`
 mapping in `docker-compose.yml` changed.
 
 > ⚠️ **Set your own password** before sharing access: the generated one changes at every start. See [Configuration](#configuration) below.
@@ -1661,7 +1661,7 @@ python3 examples/static-lab.py --enable-web --web-port 8080
 ```
 
 With Docker Compose, also change the `ports:` mapping in `docker-compose.yml`:
-only port 8050 is published to the host.
+only port 8050 is published for the Web UI.
 
 **Firewall blocking connection**:
 ```bash
@@ -1814,8 +1814,8 @@ docker compose exec mniplab python3 examples/static-lab.py --enable-web
 docker compose exec mniplab python -m mniplab serve
 ```
 
-Access at `http://<docker-host>:8050`. Compose publishes only port 8050; to
-serve on another port, change both `--web-port` (or `MNIPLAB_PORT`) and the
+Access at `http://<docker-host>:8050`. Compose publishes only port 8050
+for the Web UI; to serve on another port, change both `--web-port` (or `MNIPLAB_PORT`) and the
 `ports:` mapping in `docker-compose.yml`.
 
 ### Running Behind a Reverse Proxy

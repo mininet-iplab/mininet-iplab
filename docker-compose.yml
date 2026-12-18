@@ -36,7 +36,13 @@ services:
       # argument", so every ContainerHost fails to start. A volume gives
       # the daemon a real filesystem to lay overlay2 on.
       - docker-storage:/var/lib/docker
-    
+
+    # The nested daemon only pulls and runs ContainerHost images, which use
+    # no Docker network, so it needs no docker0 or iptables rules.
+    configs:
+      - source: inner-daemon
+        target: /etc/docker/daemon.json
+
     environment:
       - MININET_DOCKER=true
       - PYTHONUNBUFFERED=1
@@ -44,6 +50,9 @@ services:
   
     ports:
       - "8050:8050"  # Web UI access
+      # VXLAN Uplinks to another server or real equipment; UDP, not TCP. Where
+      # 4789 is taken on the host, publish 14789 and set the far end to match.
+      - "4789:4789/udp"
       
     # Restart policy for high availability
     restart: unless-stopped
@@ -60,3 +69,7 @@ volumes:
   # Named, so the nested daemon's layers survive between runs and a rebuild
   # does not re-pull every ContainerHost image.
   docker-storage:
+
+configs:
+  inner-daemon:
+    content: '{"bridge": "none", "iptables": false, "ip6tables": false}'
