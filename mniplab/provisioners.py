@@ -524,6 +524,50 @@ class DHCPProvisioner:
         return matching[0].name
 
     @classmethod
+    def is_relayed(cls, net: Optional[mnIPLab], pool: Pool) -> bool:
+        """Return whether a Pool is served through a Relay, in this Lab or beyond it.
+
+        Args:
+            net: The Lab, searched for a Relay covering the Pool's Subnet; may be ``None``.
+            pool: The Pool.
+
+        Returns:
+            True for a Pool declared ``relayed`` or covered by a Relay in the Lab.
+        """
+        if pool.relayed:
+            return True
+        return net is not None and cls._find_relay_covering_subnet(net, pool.cidr) is not None
+
+    @classmethod
+    def _global_listen_entries(cls, node: Node, family: int) -> List[str]:
+        """Return a Kea listen entry for every Interface of a Node holding a global address of a family.
+
+        A Pool relayed from another Lab names no Relay here to say which
+        address the relayed exchange arrives at, so Kea listens on each one.
+
+        Args:
+            node: The serving Node.
+            family: Address family (4 or 6).
+
+        Returns:
+            Interface names for IPv4; ``<interface>/<address>`` entries for IPv6.
+        """
+        entries: List[str] = []
+        for intf in node.intfList():
+            ipv4, ipv6 = cls._recorded_addresses(intf)
+            recorded = ipv4 if family == 4 else ipv6
+            if not recorded:
+                continue
+            try:
+                address = ipaddress.ip_address(recorded.split('/')[0])
+            except ValueError:
+                continue
+            if address.is_loopback or address.is_link_local:
+                continue
+            entries.append(intf.name if family == 4 else f"{intf.name}/{address}")
+        return entries
+
+    @classmethod
     def _find_relay_covering_subnet(
         cls,
         net: Any,
@@ -599,15 +643,16 @@ class DHCPProvisioner:
 
         Returns:
             The name of the matching Interface, or ``None`` if the Pool is
-            covered by a Relay elsewhere in the Lab (relayed Pools contribute
-            no local Interface of their own).
+            covered by a Relay elsewhere in the Lab or declared ``relayed``
+            (relayed Pools contribute no local Interface of their own).
 
         Raises:
             ConfigurationError: No attached Interface carries an address in
                 the Pool's CIDR. If the CIDR matches an Interface elsewhere
                 in the Lab without a Relay covering it, the message names
                 relay as the reason. Otherwise the CIDR matches nothing in the
-                Lab at all, which is usually a typo.
+                Lab at all, which is usually a typo. Also raised for a Pool
+                declared ``relayed`` whose Subnet is directly attached.
         """
         network = ipaddress.ip_network(pool.cidr, strict=False)
         interface_name = cls._interface_on_network(node, network)
@@ -621,10 +666,17 @@ class DHCPProvisioner:
                 f"A Subnet is either directly served or relayed, never both."
             )
 
+        if interface_name is not None and pool.relayed:
+            raise ConfigurationError(
+                f"{node.name}: Pool Subnet {pool.cidr} is declared relayed=True but is directly "
+                f"attached to {node.name} ({interface_name}).\n"
+                f"A Subnet is either directly served or relayed, never both."
+            )
+
         if interface_name is not None:
             return interface_name
 
-        if relay_match is not None:
+        if relay_match is not None or pool.relayed:
             # Legal and relayed: a relayed pool contributes no local interface of its own
             return None
 
@@ -697,7 +749,9 @@ class DHCPProvisioner:
 
         Includes interfaces directly resolved for pools of this family,
         plus any interface carrying the server address a Relay forwards to
-        for relayed pools of this family.
+        for relayed pools of this family. A Pool declared ``relayed`` with
+        no Relay in the Lab adds every Interface holding a global address of
+        the family, since the far Relay's server address is not known here.
 
         Args:
             node: The serving Node.
@@ -734,6 +788,8 @@ class DHCPProvisioner:
                                 )
                                 if listen_entry not in intfs:
                                     intfs.append(listen_entry)
+                    elif pools[cidr].relayed:
+                        intfs.extend(cls._global_listen_entries(node, family))
 
         return list(dict.fromkeys(intfs))
 

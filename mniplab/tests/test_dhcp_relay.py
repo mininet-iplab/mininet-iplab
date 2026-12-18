@@ -262,6 +262,14 @@ class RelayedResolutionTests(unittest.TestCase):
         self.assertIn("srv", msg)
         self.assertIn("r1", msg)
 
+    def test_is_relayed_takes_no_lab_for_a_pool_declared_relayed(self) -> None:
+        pool = Pool(cidr="10.50.0.0/24", start="10.50.0.100", end="10.50.0.200", relayed=True)
+        self.assertTrue(DHCPProvisioner.is_relayed(None, pool))
+
+    def test_is_relayed_takes_no_lab_for_a_directly_served_pool(self) -> None:
+        pool = Pool(cidr="10.50.0.0/24", start="10.50.0.100", end="10.50.0.200")
+        self.assertFalse(DHCPProvisioner.is_relayed(None, pool))
+
     def test_relayed_pool_contributes_no_local_interface_to_service(self) -> None:
         srv = FakeNode.with_addresses("srv", "10.0.0.2")
         r1 = FakeNode.with_addresses("r1", "10.50.0.1", "10.0.0.1")
@@ -837,3 +845,72 @@ class ShowLeasesRelayLabelTests(unittest.TestCase):
         )
         self.assertIn("2001:db8:50::100", printed)
         self.assertIn("relayed", printed)
+
+
+class PoolRelayedFromAnotherLabTests(KeaClientStubMixin, unittest.TestCase):
+    """A Pool declared ``relayed`` serves a Subnet behind a Relay in another Lab.
+
+    Two Labs meeting over a Cross-connect can split a DHCP Service from the
+    Relay that forwards to it, so the Service's Lab holds no Interface and no
+    Relay on the Pool's Subnet.
+    """
+
+    def _service(self, *pools: Pool) -> Any:
+        srv = FakeNode.with_addresses("srv", ("203.0.113.67", "2001:db8:100::67/64"))
+        service = DHCPService(*pools)
+        service.node = srv
+        srv.services = [service]
+        return srv, service, FakeLab(srv)
+
+    def test_a_relayed_pool_for_a_subnet_outside_the_lab_resolves_to_no_interface(self) -> None:
+        srv, _, net = self._service()
+        pool = Pool(cidr="198.51.100.0/24", start="198.51.100.100", end="198.51.100.199", relayed=True)
+        self.assertIsNone(DHCPProvisioner.resolve_interface(srv, pool, net))
+
+    def test_without_the_flag_the_same_pool_is_still_refused_as_a_typo(self) -> None:
+        srv, _, net = self._service()
+        pool = Pool(cidr="198.51.100.0/24", start="198.51.100.100", end="198.51.100.199")
+        with self.assertRaises(ConfigurationError) as ctx:
+            DHCPProvisioner.resolve_interface(srv, pool, net)
+        self.assertIn("check for typos", str(ctx.exception))
+
+    def test_a_relayed_pool_on_a_directly_attached_subnet_is_refused(self) -> None:
+        srv, _, net = self._service()
+        pool = Pool(cidr="203.0.113.0/24", start="203.0.113.100", end="203.0.113.199", relayed=True)
+        with self.assertRaises(ConfigurationError) as ctx:
+            DHCPProvisioner.resolve_interface(srv, pool, net)
+        self.assertIn("either directly served or relayed, never both", str(ctx.exception))
+
+    def test_kea_listens_on_the_services_global_addresses_for_a_relayed_pool(self) -> None:
+        v4 = Pool(cidr="198.51.100.0/24", start="198.51.100.100", end="198.51.100.199", relayed=True)
+        v6 = Pool(cidr="2001:db8:200::/64", start="2001:db8:200::100", end="2001:db8:200::199", relayed=True)
+        srv, service, net = self._service(v4, v6)
+        service.interface_names = DHCPProvisioner.resolve_interfaces(srv, service, net)
+
+        self.assertEqual(service.interface_names, {})
+        self.assertEqual(DHCPProvisioner.listening_interfaces(srv, service, family=4, net=net), ["srv-eth0"])
+        self.assertEqual(DHCPProvisioner.listening_interfaces(srv, service, family=6, net=net),
+                         ["srv-eth0/2001:db8:100::67"])
+
+    def test_a_lease_from_a_relayed_pool_is_labelled_relayed(self) -> None:
+        pool = Pool(cidr="198.51.100.0/24", start="198.51.100.100", end="198.51.100.199", relayed=True)
+        _, _, net = self._service(pool)
+        self.client.get_all_leases.return_value = [
+            {"ip-address": "198.51.100.100", "hw-address": "aa:bb:cc:dd:ee:ff", "subnet-id": 1}
+        ]
+        result = LeaseQueryService.get_leases(net, "srv")
+        self.assertIs(result["v4"][0]["relayed"], True)
+
+    def test_a_mac_reservation_on_a_relayed_ipv6_pool_gives_no_warning(self) -> None:
+        pool = Pool(cidr="2001:db8:200::/64", start="2001:db8:200::100", end="2001:db8:200::199",
+                    reservations=(Reservation(mac="aa:bb:cc:dd:ee:01", ip="2001:db8:200::50"),),
+                    relayed=True)
+        _, service, net = self._service(pool)
+        self.assertEqual(DHCPRelayDiagnostics.diagnose_reservations(service, net), [])
+
+    def test_a_runtime_pool_edit_keeps_the_flag(self) -> None:
+        pool = Pool(cidr="198.51.100.0/24", start="198.51.100.100", end="198.51.100.199", relayed=True)
+        srv, service, net = self._service(pool)
+        service.interface_names = {}
+        PoolService.set_pool(net, "srv", "198.51.100.0/24", "198.51.100.110", "198.51.100.120")
+        self.assertIs(service.pools["198.51.100.0/24"].relayed, True)

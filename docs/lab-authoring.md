@@ -226,6 +226,33 @@ the draft and on the Learner's running Topology, where each is drawn as the
 Internet cloud, but hidden from the CLI. Attached translating Routers stay
 visible. A Transit Internet Gateway needs downstream Routers before it saves.
 
+A Router, Host or Speaker definition may also hold **External Interfaces**:
+Interfaces whose far end is outside the Lab, connected to a Cross-connect while
+the Lab runs. Each takes a Link end's fields, IPv4, IPv6 and the DHCP flags,
+all optional, and an Interface identity like the other Interfaces'. The
+generated script declares each one with `net.addExternalInterface(<node>,
+params={...})` after the Links, passing only the fields it was given. Until a
+Cross-connect connects it, the Interface is down, so the Lab starts and runs
+without it. A Switch, Internet Gateway or Container Host refuses one. Two
+External Interfaces on one Node that carry the same address are refused when
+the Lab is built, naming the Node and the address. A Code section may still
+call `net.addExternalInterface` itself; the shipped Transit ISP and Transit
+Customer definitions now hold their call in the Topology, with an empty Code
+section. Definitions saved before External Interfaces load with none.
+
+On a Router, Host or Speaker's **Interfaces** tab, **Add External Interface**
+adds one with the fields of a Link end: IPv4, IPv6 and, on a Host, the DHCP
+client flags. **Remove External Interface** takes it away. The canvas draws
+each as a short stub from its Node to a small connector symbol, labelled with
+its short name (*eth1*) at the Node end. The canvas shows no state for it: a
+draft is never connected. Its hover and screen-reader name read *External
+Interface eth1 on r1: connected to a Cross-connect when the Lab runs*. Press
+Enter on the connector, or double-click it, to open its Interface in the Node
+dialog; the Selection lists the same Interfaces under the Node. A Python draft's
+`net.addExternalInterface` call, and one in a Code section, are drawn the same
+way, read-only. A running Lab's Topology draws the same connector with its state
+above it; see the Web UI guide.
+
 A Router translates only what its Lab declares. On a Router's Interfaces tab,
 tick **Outside (NAT)** for each Interface that faces the upstream network. The
 Routing tab's **Router NAT** list then holds that Router's port forwards and
@@ -464,8 +491,8 @@ Supported Keep includes:
 
 Keep excludes learned routes, DHCP Leases/Relay activity, Resolver caches,
 Secondary replicas, generated SOA/apex NS defaults, DNSSEC keys/signatures/DS
-values, edits to daemon files, untracked shell traffic-control changes and
-subinterfaces inferred from runtime Interfaces. Root Hints, Forwarders,
+values, edits to daemon files, untracked shell traffic-control changes,
+subinterfaces inferred from runtime Interfaces and External Interfaces. Root Hints, Forwarders,
 DNSSEC policy/delegations and Zone roles stay authored. Speaker announcements
 stay a Learner's runtime lever: edit the Speaker's generator or hand-written
 Routes to change the authored announcements.

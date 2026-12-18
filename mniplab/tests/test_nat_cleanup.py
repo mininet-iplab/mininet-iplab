@@ -9,6 +9,7 @@ from typing import Any, Callable, List, Optional, Type
 from unittest.mock import Mock, patch, MagicMock, PropertyMock
 
 from mniplab.nodelib import RULE_PRESENT_SENTINEL, MasqueradeNAT, TransitNAT
+from mniplab.tests.fakes import fake_root_namespace
 
 
 class MasqueradeNATCleanupTests(unittest.TestCase):
@@ -261,6 +262,9 @@ class MasqueradeNATSealingRuleTests(unittest.TestCase):
     MARK = 0x123401  # Lab base 0x1234
     ZONE = MARK >> 8
     INTF = 'k01-nat1-eth0'
+
+    def setUp(self) -> None:
+        fake_root_namespace(self)
 
     def _nat(self, subnet: Optional[str] = '100.64.0.0/24',
              cls: Type[MasqueradeNAT] = MasqueradeNAT) -> MasqueradeNAT:

@@ -411,7 +411,7 @@ def import_package(repository: AuthoringRepository, data: bytes,
     if (not fields <= set(definition) - _AUTHORITY_FIELDS
             <= fields | ({"code_section"} if not python else set())
             or type(definition["schema_version"]) is not int
-            or definition["schema_version"] != repository.SCHEMA_VERSION):
+            or definition["schema_version"] not in repository.LOADABLE_SCHEMA_VERSIONS):
         raise ValueError("Unsupported package definition schema or fields")
     catalog = definition["catalog"]
     if not isinstance(catalog, dict) or set(catalog) - {"id", "area"} != {"name", "description", "protocols"}:

@@ -65,6 +65,13 @@ class SettingsTests(unittest.TestCase):
         """
         self.assertEqual(Settings().session_idle_timeout, 9000)
 
+    def test_cross_connect_rstp_is_on_unless_the_environment_turns_it_off(self) -> None:
+        """RSTP on Cross-connect bridges is the default; ``MNIPLAB_CROSSCONNECT_RSTP`` alone turns it off."""
+        with self._isolated_env():
+            self.assertTrue(Settings().crossconnect_rstp)
+        with self._isolated_env(MNIPLAB_CROSSCONNECT_RSTP="false"):
+            self.assertFalse(Settings().crossconnect_rstp)
+
     def test_a_dotenv_in_the_working_directory_does_not_reach_the_suite(self) -> None:
         """A developer's ``.env`` must not decide what the defaults are.
 
@@ -139,6 +146,17 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(Settings(lab_cap=2).lab_cap, 2)
         with self.assertRaises(ValueError):
             Settings(lab_cap=0)
+
+    def test_uplink_address_is_unset_unless_given_and_must_be_an_ip_address(self) -> None:
+        """The address a far end sends an Uplink to is optional: an empty
+        value is unset, and anything given is an IP address, in its normal form."""
+        self.assertIsNone(Settings().uplink_address)
+        self.assertIsNone(Settings(uplink_address="  ").uplink_address)
+        self.assertEqual(Settings(uplink_address="203.0.113.7").uplink_address, "203.0.113.7")
+        self.assertEqual(Settings(uplink_address="2001:DB8::1").uplink_address, "2001:db8::1")
+        for address in ("not-an-address", "fe80::1%eth0", "2001:db8::1%$(reboot)"):
+            with self.subTest(address=address), self.assertRaises(ValueError):
+                Settings(uplink_address=address)
 
     def test_session_per_user_cap_is_off_by_default(self) -> None:
         """The Session Cap must not be guessed at.

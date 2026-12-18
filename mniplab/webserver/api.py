@@ -35,8 +35,9 @@ from .config import settings
 from .catalog import AREAS
 from .groups import catalog_ids
 from .session import registry
+from .cross_connect_api import router as cross_connect_router
 from .logins import LoginRefused, LoginStore, LoginTaken
-from .server_settings import LimitRefused, SettingsStore
+from .server_settings import UPLINK_ADDRESS, LimitRefused, SettingsStore
 from .repositories import (
     LayoutRepository,
     GuideRepository,
@@ -80,13 +81,15 @@ class StartLabRequest(BaseModel):
 
 
 class ServerSettingsRequest(BaseModel):
-    """Limits to change in Server settings, by name.
+    """Limits to change in Server settings, by name, and the Uplink address when the Network tab saves it.
 
     Values are checked by the Settings Store, so a refusal can name the
-    field the dialog shows.
+    field the dialog shows. ``uplink_address`` is acted on only when the
+    request carries it; an empty value unsets it.
     """
 
-    limits: Dict[str, Any]
+    limits: Dict[str, Any] = Field(default_factory=dict)
+    uplink_address: Optional[str] = None
 
 
 class AddLoginRequest(BaseModel):
@@ -891,7 +894,7 @@ async def authoring_draft_drawing(
         raise HTTPException(status_code=500, detail=str(exc)) from exc
     python = draft.get("kind") == "python"
     if not python and not has_code_section(draft):
-        return {"nodes": [], "links": [], "source": "script", "note": None}
+        return {"nodes": [], "links": [], "external_interfaces": [], "source": "script", "note": None}
     try:
         with tempfile.TemporaryDirectory(prefix="drawing-") as package:
             script = os.path.join(package, "lab.py")
@@ -903,7 +906,7 @@ async def authoring_draft_drawing(
         topology = (await registry.get_topology(lab.key)
                     if lab is not None and lab.example == f"preview-{draft_id}" else None)
         if topology is None or "error" in topology:
-            return {"nodes": [], "links": [], "source": "none",
+            return {"nodes": [], "links": [], "external_interfaces": [], "source": "none",
                     "note": f"{reason} Start a Preview to draw it."}
         return {**running_drawing(topology, draft), "source": "preview",
                 "note": f"{reason} Showing the running Preview's Topology."}
@@ -1589,18 +1592,21 @@ async def save_server_settings(
     request: ServerSettingsRequest,
     user: dict = Depends(require_role("instructor")),
 ) -> Any:
-    """Save some Limits, all or none, applying them at once (instructor, serve only).
+    """Save some Limits and the Uplink address, all or none, applying them at once (instructor, serve only).
 
     Args:
-        request: The Limits to change, by name.
+        request: The Limits to change, by name, and the Uplink address when it is to change.
 
     Returns:
-        The Limits as they now stand, or a 422 naming the field refused,
-        with nothing changed.
+        The Limits and the Uplink address as they now stand, or a 422 naming
+        the field refused, with nothing changed.
     """
     store = _serve_only(registry.settings_store)
+    changes: Dict[str, Any] = dict(request.limits)
+    if UPLINK_ADDRESS in request.model_fields_set:
+        changes[UPLINK_ADDRESS] = request.uplink_address
     try:
-        store.save(request.limits, user["username"])
+        store.save(changes, user["username"])
     except LimitRefused as exc:
         return JSONResponse(status_code=422, content={"detail": str(exc), "field": exc.field})
     return store.describe()
@@ -2130,7 +2136,7 @@ async def stop_lab(key: str, user: dict = Depends(get_current_user_with_role)) -
 
 
 @lab_router.get("/topology")
-async def get_topology(key: str, _user: dict = Depends(get_current_user_with_role)) -> dict:
+async def get_topology(key: str, user: dict = Depends(get_current_user_with_role)) -> dict:
     """Get topology data for visualization (authenticated)."""
     topology = await registry.get_topology(key)
     if "error" in topology:
@@ -2946,3 +2952,4 @@ async def get_switch_spanning_tree(
 
 
 router.include_router(lab_router)
+router.include_router(cross_connect_router)

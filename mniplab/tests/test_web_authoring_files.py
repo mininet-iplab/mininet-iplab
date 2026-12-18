@@ -271,7 +271,7 @@ class LessonFilesAPITests(AuthoringAPIFixture):
                         self.assertNotIn("lesson_files", revised.json())
                     else:
                         self.assertEqual(revised.json()["lesson_files"], files)
-                    self.assertEqual(revised.json()["schema_version"], 3)
+                    self.assertEqual(revised.json()["schema_version"], 4)
                     if draft.get("kind") == "python":
                         self.assertEqual(revised.json()["files"], draft["files"])
                         self.assertEqual(revised.json()["python"], draft["python"])

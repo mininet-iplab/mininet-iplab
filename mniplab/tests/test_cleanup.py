@@ -11,6 +11,8 @@ from unittest.mock import Mock, patch
 import pytest
 
 from mniplab import cleanup
+from mniplab.crossconnect import bridge
+from mniplab.tests.fakes import fake_root_namespace
 
 
 class CleanupExceptionHandlingTests(unittest.TestCase):
@@ -237,6 +239,9 @@ class ContainerNameFilterTests(unittest.TestCase):
 class ContainerCleanupFilterTests(unittest.TestCase):
     """Every path that removes containers asks Docker with the anchored filter."""
 
+    def setUp(self) -> None:
+        fake_root_namespace(self)
+
     def _docker_ps_filters(self, mock_run: Mock) -> List[str]:
         return [call.args[0][4] for call in mock_run.call_args_list
                 if call.args[0][:4] == ['docker', 'ps', '-aq', '--filter']]
@@ -260,3 +265,80 @@ class ContainerCleanupFilterTests(unittest.TestCase):
         with patch('mniplab.kernel.release_ip_forward_leases_of'):
             cleanup.sweep_root_namespace_by_key('lab1')
         self.assertEqual(self._docker_ps_filters(mock_run), [r'name=^/?mn\.lab1\.'])
+
+
+def _kernel_backed_silent_runner(kernel, ovs):
+    """Route ``ip`` and ``ovs-vsctl`` commands to the fakes and answer every other command with success."""
+    def run(cmd, **kwargs):
+        del kwargs
+        if cmd and cmd[0] == 'ip':
+            return kernel(*cmd[1:])
+        if cmd and cmd[0] == 'ovs-vsctl':
+            return ovs(*cmd[1:])
+        return subprocess.CompletedProcess(cmd, 0, stdout='', stderr='')
+    return run
+
+
+@pytest.mark.unit
+class CrossConnectCleanupTests(unittest.TestCase):
+    """Cleanup removes leftover External Interface ends and Cross-connect bridges, and nothing else."""
+
+    def setUp(self):
+        self.kernel, self.ovs = fake_root_namespace(self)
+        self.kernel.add_host_end('eth0')
+        self.kernel.add_host_end('ab12-s1-eth1')
+        self.kernel.add_host_end('docker0')  # the host's own bridge, which no cleanup step may touch
+        self.kernel.add_host_end('ab12-xi0')
+        self.ovs('add-br', 'xc-lab1')
+        for patcher in (
+            patch('mniplab.cleanup._run_command_silent',
+                  side_effect=_kernel_backed_silent_runner(self.kernel, self.ovs)),
+            patch('mniplab.cleanup._sweep_nat_mark_rules'),
+            patch('mniplab.kernel.release_ip_forward_leases_of'),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_the_external_interface_step_deletes_leftover_ends_and_cross_connects_only(self):
+        cleanup.cleanup_external_interfaces(verbose=False)
+
+        self.assertEqual(self.kernel.deleted, ['ab12-xi0'])
+        self.assertEqual(bridge.bridges(), [])
+        self.assertIn('eth0', self.kernel.devices)
+        self.assertIn('docker0', self.kernel.devices)
+        self.assertIn('ab12-s1-eth1', self.kernel.devices)
+
+    def test_a_key_sweep_never_deletes_a_cross_connect_with_members(self):
+        # A Lab keyed "xc" has host ends named "xc-xi<N>", the same prefix as
+        # every Cross-connect bridge; a bridge a Lab is joined to must survive.
+        self.ovs('add-port', 'xc-lab1', 'ab12-xi0')
+        self.kernel.add_host_end('xc-xi0')
+
+        cleanup.sweep_root_namespace_by_key('xc')
+
+        self.assertEqual(self.kernel.deleted, ['xc-xi0'])
+        self.assertEqual(bridge.joined_to('ab12-xi0'), 'lab1')
+        self.assertEqual(bridge.bridges(), ['xc-lab1'])
+
+    def test_a_key_sweep_deletes_a_cross_connect_its_last_member_left_empty(self):
+        cleanup.sweep_root_namespace_by_key('ab12')
+
+        self.assertEqual(self.kernel.deleted, ['ab12-s1-eth1', 'ab12-xi0'])
+        self.assertEqual(bridge.bridges(), [])
+
+    def test_full_cleanup_runs_the_external_interface_step_after_the_labs_are_killed(self):
+        steps = (
+            'kill_lingering_labs', 'kill_frr_processes', 'kill_container_processes',
+            'kill_resolver_daemons', 'kill_capture_processes', 'release_ip_forward',
+            'cleanup_nat_rules', 'cleanup_external_interfaces', 'cleanup_frr_configs',
+            'cleanup_python_cache', 'cleanup_mniplab_files', 'cleanup_mininet_leftovers',
+        )
+        from unittest.mock import DEFAULT, MagicMock
+        order = MagicMock()
+        with patch.multiple(cleanup, **{name: DEFAULT for name in steps}) as mocks:
+            for name in steps:
+                mocks[name].side_effect = (lambda n: lambda *a, **k: order(n))(name)
+            cleanup.full_cleanup(verbose=False)
+
+        called = [call.args[0] for call in order.call_args_list]
+        self.assertEqual(called, list(steps))

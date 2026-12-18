@@ -197,6 +197,7 @@ class PoolService:
             router=router,
             dns_server=dns_server,
             reservations=reservation_tuple,
+            relayed=service.pools[cidr].relayed,
         )
         prospective_pools: Dict[str, Pool] = {
             c: p for c, p in service.pools.items() if p.family == family

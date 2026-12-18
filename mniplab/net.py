@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import os
 import shlex
 import shutil
+from dataclasses import dataclass
 from typing import Optional, List, Dict, Tuple, Any, Union, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from mniplab.exabgp.node import ExaBGPNode
 from mininet.net import Mininet
 from mininet.node import Node, OVSBridge, Switch
-from mininet.link import Link, TCLink
+from mininet.link import Intf, Link, TCLink
+from mininet.util import makeIntfPair, quietRun
 from mininet.log import error, info
 from mniplab.constants import (
     CONTAINER_NAME_PREFIX,
@@ -23,6 +26,8 @@ from mniplab.constants import (
     NETNS_DIR,
     ROOT_INTF_PORT_DIGITS,
 )
+from mniplab.crossconnect import bridge as cross_connect_bridge
+from mniplab.crossconnect.values import HostEnd, host_end_name
 from mniplab.lab_key import DEFAULT_ALLOCATOR
 from mniplab.lab_path import LabPathResolverMixin
 from mniplab.persistent_config import CONFIG_COPY_ENV, seed_router_copy
@@ -81,6 +86,61 @@ ETCEXABGP_PATH = '/etc/exabgp'
 VAR_LOG_EXABGP = '/var/log/exabgp'
 VAR_RUN_EXABGP = '/var/run/exabgp'
 
+
+@dataclass(frozen=True)
+class ExternalInterface:
+    """An External Interface of a Lab: a Node's Interface whose far end is outside the Lab.
+
+    Attributes:
+        node: The Node the Interface is on.
+        intf: The Node's end of the pair.
+        host_end: The host-side end's name, in the Host machine's network.
+    """
+
+    node: Node
+    intf: Intf
+    host_end: HostEnd
+
+
+def external_interface_addresses(intf: Intf) -> List[str]:
+    """Return an Interface's addresses with their prefix lengths where known.
+
+    Args:
+        intf: The Interface.
+
+    Returns:
+        The IPv4 address, then the IPv6 address, each set one only.
+    """
+    addresses = []
+    for address, prefix in ((intf.IP(), intf.prefixLen), (intf.IP6(), intf.prefixLen6)):
+        if address:
+            addresses.append(f'{address}/{prefix}' if prefix else address)
+    return addresses
+
+
+def external_interfaces_state(external_interfaces: List[ExternalInterface]) -> List[Dict[str, Any]]:
+    """Return each External Interface's Node, Interface, addresses and connected state.
+
+    The Cross-connect's name is never in the answer: a Learner sees only
+    whether the Interface is connected.
+
+    Args:
+        external_interfaces: The External Interfaces, in declaration order.
+
+    Returns:
+        One entry per External Interface. Each has ``node``, ``interface``,
+        ``addresses`` (IPv4 and IPv6, with prefix lengths where known) and
+        ``joined``.
+    """
+    return [
+        {
+            'node': external.node.name,
+            'interface': external.intf.name,
+            'addresses': external_interface_addresses(external.intf),
+            'joined': cross_connect_bridge.joined_to(external.host_end) is not None,
+        }
+        for external in external_interfaces
+    ]
 
 
 class mnIPLab(LabPathResolverMixin, Mininet):
@@ -163,6 +223,8 @@ class mnIPLab(LabPathResolverMixin, Mininet):
         self._queued_vlan_configs: List[Tuple[Any, str, str, Dict[str, Any]]] = []
         # Internet Gateways declared so far, numbering their iptables marks
         self._nat_marks_allocated: int = 0
+        # External Interfaces declared so far, in declaration order
+        self.external_interfaces: List[ExternalInterface] = []
 
         # Node lifecycle registry — replaces hard-coded isinstance loops
         self._lifecycle = NodeLifecycleRegistry()
@@ -197,6 +259,17 @@ class mnIPLab(LabPathResolverMixin, Mininet):
             The interface name, ``<key>-<node>-eth<port>``.
         """
         return f'{self.lab_key}-{node_name}-eth{port}'
+
+    def external_intf_host_name(self, index: int) -> HostEnd:
+        """Return the host-side name of this Lab's External Interface number ``index``.
+
+        Args:
+            index: The External Interface's position in declaration order, from 0.
+
+        Returns:
+            The name, ``<key>-xi<index>``, which fits an interface name for any key.
+        """
+        return host_end_name(self.lab_key, index)
 
     def max_root_node_name_len(self) -> int:
         """Return the longest root-namespace Node name this Lab can key.
@@ -1134,6 +1207,9 @@ class mnIPLab(LabPathResolverMixin, Mininet):
         # Run registered stop callbacks (FRR, ExaBGP — informational only)
         self._lifecycle.stop_all(self.hosts)
 
+        # External Interfaces are not Links, so Mininet would not remove them
+        self._remove_external_interfaces()
+
         # Stop the network (Mininet will terminate all nodes cleanly)
         super(mnIPLab, self).stop()
         
@@ -1597,3 +1673,135 @@ class mnIPLab(LabPathResolverMixin, Mininet):
                 if raw:
                     return f"via {raw.split('/')[0]}"
         return None
+
+    #: The keys an External Interface takes: the addresses and DHCP client
+    #: flags one end of a Link takes. Anything else would be silently unused.
+    EXTERNAL_INTF_KEYS = ('ip', 'ip6', 'dhcp4', 'dhcp6')
+
+    def addExternalInterface(self, node: Union[str, Node], params: Optional[Dict[str, Any]] = None,
+                             dad_mode: Optional[str] = None) -> Intf:
+        """Add an External Interface: an Interface on a Node that ends outside the Lab.
+
+        The Interface is one end of a veth pair whose other end lives in the
+        Host machine's network, named from the Lab key. Until a Cross-connect
+        connects that host-side end, it is down, so the Node sees no carrier and the Lab
+        starts and runs without it.
+
+        Args:
+            node: The Node, or its name: a Router, Host or Speaker.
+            params: The Interface's addresses, ``ip`` and ``ip6``, declared as
+                one Link end declares them; ``dhcp4`` and ``dhcp6`` are checked
+                as a Link end's are.
+            dad_mode: 'fast' or 'strict' for the IPv6 address; resolved from the
+                environment when omitted.
+
+        Returns:
+            The Node's Interface.
+
+        Raises:
+            LinkError: If the Node cannot have an External Interface, a key is
+                not one an External Interface takes, an address is refused, or
+                the pair could not be made.
+        """
+        from mniplab.container import ContainerHost
+        from mniplab.nodelib import MasqueradeNAT
+
+        node = self[node] if isinstance(node, str) else node
+        params = dict(params or {})
+        link_label = f'{node.name}–outside'
+
+        refused_kinds = {Switch: 'Switch', MasqueradeNAT: 'Internet Gateway', ContainerHost: 'Container Host'}
+        for cls, kind in refused_kinds.items():
+            if isinstance(node, cls):
+                raise LinkError(
+                    f"{node.name} is a {kind}, which cannot have an External Interface; "
+                    "declare it on a Router, Host or Speaker"
+                )
+        unknown = sorted(set(params) - set(self.EXTERNAL_INTF_KEYS))
+        if unknown:
+            raise LinkError(
+                f"{node.name}: an External Interface takes only "
+                f"{', '.join(self.EXTERNAL_INTF_KEYS)}; refused: {', '.join(unknown)}"
+            )
+        self._refuse_wrong_family_address(node, params, link_label)
+        self._refuse_static_address_beside_dhcp(node, params, link_label)
+        self._detect_and_validate_ipv6(params, node.name)
+        self._refuse_repeated_external_address(self.external_interfaces, node, params)
+        mode = ipv6.get_dad_mode({} if dad_mode is None else {'dad_mode': dad_mode})
+
+        host_end = self.external_intf_host_name(len(self.external_interfaces))
+        port = node.newPort()
+        node_end = f'{node.name}-eth{port}'
+        try:
+            makeIntfPair(host_end, node_end, node2=node)
+        except Exception as exc:
+            raise LinkError(
+                f"{link_label}: could not create the External Interface pair: {exc}"
+            ) from exc
+        # The host-side end stays down until connected, and takes no link-local
+        # address in the Host machine's network.
+        quietRun(f'ip link set {shlex.quote(host_end)} addrgenmode none')
+
+        try:
+            intf = IPv6Intf(name=node_end, node=node, port=port, moveIntfFn=Link._ignore,
+                            dad_mode=mode, **params)
+        except Exception:
+            quietRun(f'ip link del {shlex.quote(host_end)}')
+            raise
+        self.external_interfaces.append(ExternalInterface(node=node, intf=intf, host_end=host_end))
+        return intf
+
+    @staticmethod
+    def _refuse_repeated_external_address(external_interfaces: List['ExternalInterface'],
+                                          node: Node, params: Dict[str, Any]) -> None:
+        """Refuse an address another External Interface of the same Node already carries.
+
+        Two Interfaces on one Node that answer for one address are a duplicate, so a Lab
+        that declares one twice, on the canvas and in a Code section alike, is
+        refused while it is built, before anything is made for the second.
+
+        Args:
+            external_interfaces: The Lab's External Interfaces declared so far.
+            node: The Node the new External Interface is on.
+            params: The new External Interface's ``ip`` and ``ip6``.
+
+        Raises:
+            LinkError: If the Node already has an External Interface at one of
+                the new addresses; the message names the Node and the address.
+        """
+        wanted: Dict[Any, str] = {}
+        for key in ('ip', 'ip6'):
+            if params.get(key):
+                wanted[ipaddress.ip_interface(params[key]).ip] = params[key]
+        for external in external_interfaces:
+            if external.node is not node:
+                continue
+            for text in external_interface_addresses(external.intf):
+                held = ipaddress.ip_interface(text).ip
+                if held in wanted:
+                    raise LinkError(
+                        f"{node.name} has two External Interfaces at {wanted[held]}; "
+                        "give each its own address"
+                    )
+
+    def external_interfaces_state(self) -> List[Dict[str, Any]]:
+        """Return each External Interface's Node, Interface, addresses and connected state.
+
+        Returns:
+            One entry per External Interface, in declaration order; see
+            :func:`external_interfaces_state`.
+        """
+        return external_interfaces_state(self.external_interfaces)
+
+    def _remove_external_interfaces(self) -> None:
+        """Disconnect every External Interface from its Cross-connect and delete its pair.
+
+        Runs before Mininet stops the Nodes, while their ends still exist. A
+        failure is logged and the rest of the shutdown goes on.
+        """
+        for external in self.external_interfaces:
+            try:
+                cross_connect_bridge.leave(external.host_end)
+            except Exception as exc:
+                error(f'{external.node.name}: could not leave its Cross-connect: {exc}\n')
+            quietRun(f'ip link del {shlex.quote(external.host_end)}')

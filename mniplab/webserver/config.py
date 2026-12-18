@@ -1,10 +1,11 @@
 """Configuration module for mnIPLab web server."""
 
+import ipaddress
 import os
 import secrets
 import string
 import warnings
-from typing import TYPE_CHECKING, Dict, List, Literal, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Set, Tuple
 
 from dotenv import dotenv_values
 from pydantic import AliasChoices, BaseModel, Field, PrivateAttr, field_validator, model_validator
@@ -57,6 +58,33 @@ def generate_password() -> str:
         candidate = "".join(secrets.choice(_PASSWORD_ALPHABET) for _ in range(16))
         if any(c.isalpha() for c in candidate) and any(c.isdigit() for c in candidate):
             return candidate
+
+
+def normal_uplink_address(value: Any) -> Optional[str]:
+    """Read an Uplink address, or nothing: an empty value is unset.
+
+    Shared by the setting's validator and the Settings Store, so both accept
+    and spell an address the same way.
+
+    Args:
+        value: The raw address.
+
+    Returns:
+        The address in its normal form, or None when unset.
+
+    Raises:
+        ValueError: If the value is not an IP address, or is an IPv6 address
+            with a scope (``%`` and a zone), which no far end can send to.
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    try:
+        address = ipaddress.ip_address(str(value).strip())
+    except ValueError as exc:
+        raise ValueError(f"uplink_address must be an IP address; got {value!r}") from exc
+    if getattr(address, 'scope_id', None) is not None:
+        raise ValueError(f"uplink_address must be an address a far end can reach, with no scope; got {value!r}")
+    return str(address)
 
 
 def _env_var_names_that_are_set() -> Set[str]:
@@ -256,6 +284,36 @@ class Settings(BaseSettings):
         gt=0,
         description="Seconds allowed for a Lab to build and report ready before timing out",
     )
+
+    # This server's address for VXLAN Uplinks: the address a far end sends to.
+    # Behind a NAT it is the NAT's address. Unset, no address is shown for it.
+    uplink_address: Optional[str] = Field(
+        default=None,
+        description="This server's address for VXLAN Uplinks, which far ends send to; unset when none is given",
+    )
+
+    # Debugging switch, from the environment or `.env` only: it is not a Server
+    # setting, is never stored, and has no API. Every server in a class must agree.
+    crossconnect_rstp: bool = Field(
+        default=True,
+        description="Whether Cross-connect bridges run RSTP on their server Uplinks; false only to rule RSTP out",
+    )
+
+    @field_validator('uplink_address', mode='before')
+    @classmethod
+    def validate_uplink_address(cls, value: Any) -> Optional[str]:
+        """Read an IP address, or nothing: an empty value is unset.
+
+        Args:
+            value: The raw setting.
+
+        Returns:
+            The address in its normal form, or None when unset.
+
+        Raises:
+            ValueError: If the value is not an IP address.
+        """
+        return normal_uplink_address(value)
 
     # Environment mode
     environment: Literal['development', 'production'] = Field(

@@ -87,7 +87,8 @@ class LeaseQueryService:
         here exactly as :meth:`mniplab.dhcp.config.KeaConfigBuilder.build`
         renders them, so the join cannot drift from the served configuration
         — and the Pool's relay status is what the framework already knows:
-        a Relay covers its Subnet or it does not. Runtime Pool edits replace
+        a Relay in the Lab covers its Subnet, or the Pool is declared
+        ``relayed`` for a Relay in another Lab, or it is direct. Runtime Pool edits replace
         a Pool in place without changing the per-family enumeration
         (:meth:`mniplab.dhcp.pool_service.PoolService.set_pool`), so a Lease
         granted before an edit still joins to the Pool that served it.
@@ -111,7 +112,7 @@ class LeaseQueryService:
         relayed_ids = {
             subnet_id
             for subnet_id, pool in subnet_ids.items()
-            if DHCPProvisioner._find_relay_covering_subnet(net, pool.cidr) is not None
+            if DHCPProvisioner.is_relayed(net, pool)
         }
 
         if not relayed_ids:

@@ -302,6 +302,21 @@ def generated_python_parts(document: Dict[str, Any]) -> Tuple[str, str]:
                 scheduler=repr(condition["scheduler"]),
             ))
 
+    # An External Interface ends outside the Lab, so it is declared once the
+    # Links are made, with only the addresses and DHCP flags its Node gives.
+    for node in nodes:
+        for external in node.get("external_interfaces", []):
+            fields: Dict[str, Any] = {}
+            if external.get("ipv4"):
+                fields["ip"] = external["ipv4"]
+            if external.get("ipv6"):
+                fields["ip6"] = external["ipv6"]
+            for flag in ("dhcp4", "dhcp6"):
+                if external.get(flag):
+                    fields[flag] = True
+            options = {"params": repr(fields)} if fields else {}
+            body.append(_call("net.addExternalInterface", variables[node["id"]], **options))
+
     for node in nodes:
         if node["type"] != "router" or not node.get("subinterfaces"):
             continue

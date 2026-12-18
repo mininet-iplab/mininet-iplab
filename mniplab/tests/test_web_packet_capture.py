@@ -22,7 +22,7 @@ import pytest
 
 from mniplab.constants import LABS_DIR
 from mniplab.tests.browser import BrowserContext, LiveServerCase, Page, box_of, choose_account_item
-from mniplab.tests.fakes import FAKE_LAB_KEY, FakeCaptureSpawner
+from mniplab.tests.fakes import FAKE_LAB_KEY, FakeCaptureSpawner, wait_until
 from mniplab.tests.test_web_capture import switch_lab, two_node_lab
 from mniplab.webserver import registry
 from mniplab.webserver.capture import CaptureService
@@ -176,14 +176,6 @@ class PdmlParserTests(LiveServerCase):
                 with self.subTest(fixture=path.stem):
                     self.assertGreaterEqual(len(packet["protocols"]), 2)
                     self.assertNotIn("", packet["protocols"])
-
-
-def wait_until(condition: Any, timeout: float = 5.0) -> None:
-    deadline = time.monotonic() + timeout
-    while not condition():
-        if time.monotonic() > deadline:
-            raise AssertionError("condition not met in time")
-        time.sleep(0.05)
 
 
 class CapturePaneTests(LiveServerCase):

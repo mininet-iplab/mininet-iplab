@@ -11,6 +11,8 @@ import subprocess
 from typing import Any, List, Optional, Set, Tuple
 from mininet.log import error, info
 
+from mniplab.crossconnect import bridge as cross_connect_bridge, commands
+from mniplab.crossconnect.values import is_host_end
 from mniplab.constants import (
     CONTAINER_NAME_PREFIX,
     LABS_DIR,
@@ -18,6 +20,7 @@ from mniplab.constants import (
     MNIPLAB_WEB_LOG_FILE,
     NETNS_DIR,
 )
+from mniplab.errors import LinkError
 
 MNIPLAB_LOG_FILE = MNIPLAB_WEB_LOG_FILE
 
@@ -519,6 +522,27 @@ def cleanup_mininet_leftovers(verbose: bool = True) -> None:
         error(f'Failed to run "mn -c": {e}\n')
 
 
+def cleanup_external_interfaces(verbose: bool = True) -> None:
+    """Remove the host-side ends of External Interfaces and every Cross-connect bridge.
+
+    A Lab that stopped cleanly has already taken its ends off and deleted
+    them; this takes what a Lab that crashed left in the host's namespace.
+    Run it once the Lab processes are gone.
+
+    Args:
+        verbose: Print status messages (default: True)
+    """
+    if verbose:
+        info('*** Cleaning up External Interfaces and Cross-connects\n')
+    try:
+        for name in commands.link_names(_run_command_silent(['ip', '-o', 'link']).stdout):
+            if is_host_end(name):
+                _run_command_silent(['ip', 'link', 'del', name])
+        cross_connect_bridge.sweep()
+    except (OSError, subprocess.SubprocessError, LinkError) as e:
+        error(f'Failed to clean up External Interfaces and Cross-connects: {e}\n')
+
+
 def full_cleanup(keep_committed: bool = True, verbose: bool = True) -> None:
     """Remove the runtime root and stop every Lab on the host.
 
@@ -542,6 +566,7 @@ def full_cleanup(keep_committed: bool = True, verbose: bool = True) -> None:
     kill_capture_processes(verbose=verbose)
     release_ip_forward(verbose=verbose)
     cleanup_nat_rules(verbose=verbose)
+    cleanup_external_interfaces(verbose=verbose)
     cleanup_frr_configs(keep_committed=keep_committed, verbose=verbose)
     cleanup_python_cache(verbose=verbose)
     cleanup_mniplab_files(verbose=verbose)
@@ -567,23 +592,23 @@ def sweep_root_namespace_by_key(key: str) -> None:
     from mniplab.kernel import release_ip_forward_leases_of
 
     prefix = f'{key}-'
+    # A Cross-connect bridge is never taken by name here: a Lab keyed "xc"
+    # shares its prefix, and another Lab may still be joined to the bridge.
+    cross_connects = set(cross_connect_bridge.bridges())
     try:
         bridges = _run_command_silent(['ovs-vsctl', '--timeout=5', 'list-br']).stdout.split()
         for bridge in bridges:
-            if bridge.startswith(prefix):
+            if bridge.startswith(prefix) and bridge not in cross_connects:
                 _run_command_silent(['ovs-vsctl', '--timeout=5', '--if-exists', 'del-br', bridge])
     except (OSError, subprocess.SubprocessError):
         pass
 
     try:
-        for line in _run_command_silent(['ip', '-o', 'link']).stdout.splitlines():
-            parts = line.split(':', 2)
-            if len(parts) < 2:
-                continue
-            name = parts[1].strip().split('@', 1)[0]
-            if name.startswith(prefix):
+        for name in commands.link_names(_run_command_silent(['ip', '-o', 'link']).stdout):
+            if name.startswith(prefix) and name not in cross_connects:
                 _run_command_silent(['ip', 'link', 'del', name])
-    except (OSError, subprocess.SubprocessError):
+        cross_connect_bridge.delete_empty_bridges()
+    except (OSError, subprocess.SubprocessError, LinkError):
         pass
 
     _sweep_nat_mark_rules(prefix)

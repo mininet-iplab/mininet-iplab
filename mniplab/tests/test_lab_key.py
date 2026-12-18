@@ -42,6 +42,22 @@ class TestLabKey(unittest.TestCase):
         self.assertFalse(is_valid_lab_key("k:1"))
         self.assertFalse(is_valid_lab_key("k.1"))
 
+    def test_the_cross_connect_prefix_is_reserved_as_a_lab_key(self) -> None:
+        """A Lab keyed xc would name its host ends xc-xi<N>, under the Cross-connect prefix."""
+        self.assertFalse(is_valid_lab_key("xc"))
+        with self.assertRaises(ValueError):
+            validate_lab_key("xc")
+        with self.assertRaises(ValueError):
+            LabKeyAllocator().allocate(key="xc")
+        self.assertTrue(is_valid_lab_key("xc1"))
+
+    def test_the_uplink_prefix_is_reserved_as_a_lab_key(self) -> None:
+        """A Lab keyed xu would name its host ends xu-xi<N>, under the Uplink device prefix."""
+        self.assertFalse(is_valid_lab_key("xu"))
+        with self.assertRaises(ValueError):
+            validate_lab_key("xu")
+        self.assertTrue(is_valid_lab_key("xu1"))
+
     def test_allocator_allocate_and_release(self) -> None:
         """Allocator tracks active keys and frees them on release."""
         allocator = LabKeyAllocator()

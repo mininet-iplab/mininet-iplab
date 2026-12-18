@@ -206,6 +206,16 @@ class NetworkTestServiceLinkConfigTests(unittest.TestCase):
             NetworkTestService.configure_link(lab, "r1", "r2")
         self.assertIn("No link found", str(ctx.exception))
 
+    def test_link_config_on_an_external_interface_is_the_no_such_link_refusal(self):
+        # An External Interface is no Link: it is never in lab.links, so
+        # naming its Router and any other Node finds no Link to condition.
+        lab = Mock()
+        lab.get.side_effect = [Mock(), Mock()]
+        lab.links = []
+        with self.assertRaises(ValueError) as ctx:
+            NetworkTestService.configure_link(lab, "r1", "h2", delay="10ms")
+        self.assertIn("No link found between r1 and h2", str(ctx.exception))
+
     def test_configure_link_rejects_jitter_without_delay(self):
         lab = Mock()
         with self.assertRaises(ValueError) as ctx:

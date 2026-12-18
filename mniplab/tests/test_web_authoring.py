@@ -898,7 +898,7 @@ class AuthoringRouterAPITests(AuthoringAPIFixture):
             draft = await self._router_draft(client)
             reopened = (await client.get(f"/api/authoring/drafts/{draft['id']}")).json()
             self.assertEqual(reopened["topology"], draft["topology"])
-            self.assertEqual(reopened["schema_version"], 3)
+            self.assertEqual(reopened["schema_version"], 4)
 
             def broken(change):
                 document = copy.deepcopy(reopened)

@@ -14,8 +14,15 @@ import sys
 import threading
 from typing import Optional, Set
 
+from mniplab.constants import CROSS_CONNECT_PREFIX, UPLINK_PREFIX
+
 #: Valid Lab key regex: 1 to 6 lowercase alphanumeric characters.
 LAB_KEY_PATTERN = re.compile(r"^[a-z0-9]{1,6}$")
+
+#: Lab keys no Lab may take. A Lab keyed ``xc`` would name its host ends
+#: ``xc-xi<N>``, which sit under the Cross-connect bridge prefix; a Lab keyed
+#: ``xu`` would name them ``xu-xi<N>``, under the Uplink device prefix.
+RESERVED_LAB_KEYS = frozenset({CROSS_CONNECT_PREFIX.rstrip('-'), UPLINK_PREFIX.rstrip('-')})
 
 
 def is_valid_lab_key(key: str) -> bool:
@@ -24,6 +31,8 @@ def is_valid_lab_key(key: str) -> bool:
     A valid key is 1 to 6 lowercase alphanumeric characters, making it safe
     in filenames, unix domain socket paths, and Linux network interface names
     (which have a strict 15-character limit).
+    Reserved keys (see ``RESERVED_LAB_KEYS``) are refused even though they
+    match the pattern.
 
     Args:
         key: The key candidate string.
@@ -33,7 +42,7 @@ def is_valid_lab_key(key: str) -> bool:
     """
     if not isinstance(key, str):
         return False
-    return bool(LAB_KEY_PATTERN.match(key))
+    return bool(LAB_KEY_PATTERN.match(key)) and key not in RESERVED_LAB_KEYS
 
 
 def validate_lab_key(key: str) -> None:
@@ -48,7 +57,8 @@ def validate_lab_key(key: str) -> None:
     if not is_valid_lab_key(key):
         raise ValueError(
             f"Invalid Lab key '{key}'. A Lab key must be 1-6 lowercase "
-            "alphanumeric characters (e.g., 'k01', 'a1b2')."
+            "alphanumeric characters (e.g., 'k01', 'a1b2'), and not a reserved "
+            f"word ({', '.join(sorted(RESERVED_LAB_KEYS))})."
         )
 
 

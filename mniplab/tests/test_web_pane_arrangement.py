@@ -23,7 +23,7 @@ from typing import Callable
 import pytest
 
 from mniplab.tests.browser import FloatRect, LiveServerCase, Page, ViewportSize, box_of, expect, choose_account_item
-from mniplab.tests.fakes import FakeCaptureSpawner
+from mniplab.tests.fakes import FakeCaptureSpawner, wait_until
 from mniplab.tests.test_web_capture import two_node_lab
 from mniplab.tests.test_web_terminal_budget import FakeSpawner
 from mniplab.webserver import registry
@@ -47,15 +47,6 @@ TOPOLOGY = ".main-content"
 GUIDE = "#lab-guide-container"
 TERMINAL = "#lab-tabpanel > [data-pane='terminal']"
 PACKET = "#packet-analysis"
-
-
-def wait_until(condition: Callable[[], bool], timeout: float = 5.0) -> None:
-    """Poll ``condition`` until it holds, or fail after ``timeout`` seconds."""
-    deadline = time.monotonic() + timeout
-    while not condition():
-        if time.monotonic() > deadline:
-            raise AssertionError("condition not met in time")
-        time.sleep(0.05)
 
 
 class PaneArrangementTests(LiveServerCase):

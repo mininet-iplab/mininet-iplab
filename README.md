@@ -21,6 +21,7 @@ Learners need nothing but a browser.
 - **Web UI**: live Topology (D3.js) with in-browser Terminals (xterm.js)
 - **Packet Capture**: live capture on an Interface with full protocol decode (tshark), and a Router's NAT Table
 - **Classroom server** (`python -m mniplab serve`): Instructor and Learner logins; either one Lab the whole class shares, or simultaneous Group Labs (Multi-Lab Mode), one per Group, with Assignments and a Class Overview
+- **Cross-connects**: join the External Interfaces of several Labs into one segment, and extend it over VXLAN Uplinks to other Mininet-IPLab servers or real equipment (Multi-Lab Mode)
 - **Lab Authoring**: draw a Lab in the browser, try it in a Preview Lab, and publish it into the Lab Catalog
 - **Extended CLI**: `link_config`, `iperf3`, `show_leases`, `show_cache`, and more
 
@@ -198,6 +199,8 @@ Every Lab Example is a Python script under [`examples/`](examples/), and each sh
 | [dns-lab](examples/dns-lab.py) | Root, TLD, Primary, Secondary, a caching Resolver and a client on one Router; Zone Transfer, cache, SOA expiry | [guide](examples/guides/dns-lab.md) |
 | [dnssec-lab](examples/dnssec-lab.py) | A signed hierarchy and a validating Resolver; break and repair the chain of trust, roll keys | [guide](examples/guides/dnssec-lab.md) |
 | [secure-bgp-lab](examples/secure-bgp-lab.py) | Route Origin Validation over a full RPKI chain: an origin hijack, a forged origin through a loose maxLength, and a route leak stopped with BGP Roles | [guide](examples/guides/secure-bgp-lab.md) |
+| [transit-isp-lab](examples/transit-isp-lab.py) | An ISP whose border Router has an External Interface; connected to a Transit Customer Lab over a Cross-connect, the two peer over eBGP | [guide](examples/guides/transit-isp-lab.md) |
+| [transit-customer-lab](examples/transit-customer-lab.py) | The customer side of that pair, meeting the ISP across a Cross-connect once the Instructor connects them | [guide](examples/guides/transit-customer-lab.md) |
 
 And 6 more, from BGP path selection to NAT and VLANs, in [`examples/`](examples/).
 

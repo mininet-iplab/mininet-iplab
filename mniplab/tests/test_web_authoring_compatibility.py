@@ -180,3 +180,35 @@ class AuthoringCompatibilityTests(AuthoringAPIFixture):
     def test_plain_legacy_copies_keep_their_existing_contract(self) -> None:
         """Adding empty optional fields must not invalidate unaffected copies."""
         self._check_change("plain")
+
+
+@pytest.mark.unit
+class OlderDefinitionAPITests(AuthoringAPIFixture):
+    """A version 3 definition predates External Interfaces, so it loads with none."""
+
+    def test_a_version_three_definition_loads_with_none_and_saves_as_the_current_version(self) -> None:
+        async def exercise(client: httpx2.AsyncClient) -> None:
+            draft = await self._router_draft(client)
+            url = f"/api/authoring/drafts/{draft['id']}"
+            stored = Path(self.storage.name, "drafts", draft["id"], "definition.json")
+            document = json.loads(stored.read_text(encoding="utf-8"))
+            document["schema_version"] = 3
+            stored.write_text(json.dumps(document), encoding="utf-8")
+
+            opened = await client.get(url)
+            self.assertEqual(opened.status_code, 200, opened.text)
+            self.assertEqual(opened.json()["schema_version"], 3)
+            self.assertTrue(all("external_interfaces" not in node
+                                for node in opened.json()["topology"]["nodes"]))
+
+            changed = opened.json()
+            changed["topology"]["nodes"][0]["external_interfaces"] = [
+                {"interface_id": "if-000000000009", "ipv4": "100.64.0.1/29"}]
+            saved = await client.put(url, json={"revision": changed["revision"],
+                                                "document": changed})
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.json()["schema_version"], 4)
+            self.assertEqual(saved.json()["topology"]["nodes"][0]["external_interfaces"],
+                             changed["topology"]["nodes"][0]["external_interfaces"])
+
+        self._as("instructor", exercise)

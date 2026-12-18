@@ -350,3 +350,44 @@ class KeepAPITests(AuthoringAPIFixture):
             )
 
         self._as("instructor", exercise)
+
+
+@pytest.mark.unit
+class KeepExternalInterfaceAPITests(AuthoringAPIFixture):
+    """A Keep rewrites a Router's FRR text and leaves its External Interfaces as they are."""
+
+    def test_keep_leaves_external_interfaces_alone(self) -> None:
+        self._launch_with("multi", FakeLauncher())
+        interface = "interface lo\n description Remove me\nexit\n!\n"
+        ospf = "router ospf\n network 10.0.0.0/24 area 0\nexit\n!\n"
+        route = "ip route 192.0.2.0/24 10.0.0.2\n"
+        external = [{"interface_id": "if-000000000007", "ipv4": "100.64.0.1/29"}]
+
+        async def exercise(client: httpx2.AsyncClient) -> None:
+            draft = await self._router_draft(
+                client, frr_config=interface + ospf, persistent_config=False
+            )
+            url = f"/api/authoring/drafts/{draft['id']}"
+            draft["topology"]["nodes"][0]["external_interfaces"] = external
+            saved = await client.put(url, json={"revision": draft["revision"], "document": draft})
+            self.assertEqual(saved.status_code, 200, saved.text)
+            draft = saved.json()
+            self.assertEqual(
+                (await client.post(f"{url}/preview", json={"revision": draft["revision"]})).status_code,
+                200,
+            )
+            self.running_configs["r1"] = route + ospf
+            router = (await client.get(f"{url}/keep")).json()["routers"][0]
+            section = next(item for item in router["sections"]
+                           if item["name"] == "ip route 192.0.2.0/24 10.0.0.2")
+            kept = await client.post(f"{url}/keep", json={
+                "revision": draft["revision"],
+                "selections": [{"node_id": "r", "digest": router["digest"],
+                                "sections": [section["id"]]}],
+            })
+            self.assertEqual(kept.status_code, 200, kept.text)
+            node = kept.json()["topology"]["nodes"][0]
+            self.assertIn(route.strip(), node["frr_config"])
+            self.assertEqual(node["external_interfaces"], external)
+
+        self._as("instructor", exercise)

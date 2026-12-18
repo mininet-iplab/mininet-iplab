@@ -12,9 +12,12 @@ Services, which Test Labs prove, so starting is all the suite asks of it.
 
 from __future__ import annotations
 
+import ast
+import ipaddress
 import json
 import os
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List, Optional, Set
 
 import pytest
 
@@ -26,6 +29,9 @@ from mniplab.webserver.repositories import GuideRepository, LayoutRepository
 from mniplab.topology import TopologyBuilder
 
 CATALOGUE = catalogue()
+
+#: The two Lab Examples written to meet across a Cross-connect.
+TRANSIT_PAIR = ("transit-isp-lab", "transit-customer-lab")
 
 
 def _example_source(entry: Dict[str, Any]) -> str:
@@ -135,3 +141,43 @@ def test_catalogue_entry_starts_as_it_declares(entry: Dict[str, Any]) -> None:
     layout = _layout(entry["id"])
     if layout is not None:
         assert sorted(layout["nodes"]) == shown
+
+
+def _external_addresses(lab_id: str) -> Set[str]:
+    """The addresses a shipped Lab Example declares on its External Interfaces."""
+    with open(os.path.join(EXAMPLES_DIR, f"{lab_id}.py"), "r", encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    addresses: Set[str] = set()
+    for call in ast.walk(tree):
+        if isinstance(call, ast.Call) and getattr(call.func, "attr", None) == "addExternalInterface":
+            params = next(kw.value for kw in call.keywords if kw.arg == "params")
+            assert isinstance(params, ast.Dict), "params must be a literal dict"
+            for value in params.values:
+                assert isinstance(value, ast.Constant) and isinstance(value.value, str), \
+                    "addresses must be literal strings"
+                addresses.add(str(ipaddress.ip_interface(value.value).ip))
+    return addresses
+
+
+def _autonomous_systems(lab_id: str) -> Set[str]:
+    """The Autonomous Systems of a shipped Lab Example's BGP Routers, read from their Seeds."""
+    seeds = os.path.join(os.path.dirname(EXAMPLES_DIR), "frr-config", lab_id)
+    ases: Set[str] = set()
+    for router in os.listdir(seeds):
+        with open(os.path.join(seeds, router, "frr.conf"), "r", encoding="utf-8") as f:
+            ases.update(re.findall(r"^router bgp (\d+)", f.read(), re.MULTILINE))
+    return ases
+
+
+@pytest.mark.unit
+def test_the_transit_pair_has_no_duplicate_external_address_or_autonomous_system() -> None:
+    """The shipped pair raises no duplicate when the Instructor connects it.
+
+    A join flags an address carried by two members, or an Autonomous System
+    carried by two Labs, so the two Examples as shipped must share neither.
+    """
+    isp, customer = TRANSIT_PAIR
+    assert _external_addresses(isp) and _external_addresses(customer)
+    assert _autonomous_systems(isp) and _autonomous_systems(customer)
+    assert not _external_addresses(isp) & _external_addresses(customer)
+    assert not _autonomous_systems(isp) & _autonomous_systems(customer)

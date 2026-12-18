@@ -21,6 +21,7 @@ import pytest
 
 from mniplab.labhandle import NodeAttachment
 from mniplab.tests.browser import LiveServerCase
+from mniplab.tests.fakes import wait_until
 from mniplab.tests.test_web_capture import two_node_lab
 from mniplab.webserver import registry
 
@@ -85,14 +86,6 @@ class CountingDownReader:
 
     def read_rules(self, attachment: NodeAttachment) -> str:
         return "\n".join(["-P POSTROUTING ACCEPT", *self.rules]) + "\n"
-
-
-def wait_until(condition: Any, timeout: float = 8.0) -> None:
-    deadline = time.monotonic() + timeout
-    while not condition():
-        if time.monotonic() > deadline:
-            raise AssertionError("condition not met in time")
-        time.sleep(0.05)
 
 
 class NatTablePaneTests(LiveServerCase):
@@ -199,7 +192,7 @@ class NatTablePaneTests(LiveServerCase):
             self.open_nat_table(page)
             first = self.lifetime_of(page, "UDP")
             reads = self.reader.reads
-            wait_until(lambda: self.reader.reads > reads + 1)
+            wait_until(lambda: self.reader.reads > reads + 1, timeout=8.0)
             page.wait_for_function(
                 f"""() => [...document.querySelectorAll("{ROWS}")]
                     .some(r => r.children[0].textContent === 'UDP'
@@ -233,7 +226,7 @@ class NatTablePaneTests(LiveServerCase):
             )
             status_before = page.inner_text(STATUS)
             reads = self.reader.reads
-            wait_until(lambda: self.reader.reads > reads + 1)
+            wait_until(lambda: self.reader.reads > reads + 1, timeout=8.0)
             time.sleep(0.3)
             status_after = page.inner_text(STATUS)
 
@@ -253,7 +246,7 @@ class NatTablePaneTests(LiveServerCase):
             time.sleep(2.5)
             reads_while_paused = self.reader.reads - reads
             page.click(f"{HEADER} .nat-table-pause")
-            wait_until(lambda: self.reader.reads > reads)
+            wait_until(lambda: self.reader.reads > reads, timeout=8.0)
             resumed = page.get_attribute(f"{HEADER} .nat-table-pause", "aria-pressed")
 
         self.assertEqual((pressed, resumed), ("true", "false"))

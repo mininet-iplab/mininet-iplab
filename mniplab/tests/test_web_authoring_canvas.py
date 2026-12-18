@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import zipfile
+from typing import Any, Dict
 
 import httpx2
 import pytest
@@ -153,5 +154,127 @@ class CanvasSwitchAPITests(AuthoringAPIFixture):
                     self.assertEqual(saved.status_code, 422, saved.text)
                     self.assertEqual(saved.json()["target"]["kind"], "node")
                     self.assertEqual(saved.json()["target"]["id"], "core")
+
+        self._as("instructor", exercise)
+
+
+def _speaker_node(node_id: str, name: str) -> dict:
+    """A Speaker with one neighbour, as the canvas stores one."""
+    return {"id": node_id, "name": name, "type": "speaker", "local_as": 65001,
+            "routes": [], "startup": [],
+            "neighbors": [{"peer": "203.0.113.2", "local_address": "203.0.113.1",
+                           "local_as": 65001, "peer_as": 65000, "hold_time": None,
+                           "routes": []}]}
+
+
+@pytest.mark.unit
+class CanvasExternalInterfaceAPITests(AuthoringAPIFixture):
+    """An External Interface is declared on a Router, Host or Speaker, and validated as a Link end is."""
+
+    def test_a_router_a_host_and_a_speaker_hold_external_interfaces(self) -> None:
+        async def exercise(client: httpx2.AsyncClient) -> None:
+            draft = await self._router_draft(client)
+            url = f"/api/authoring/drafts/{draft['id']}"
+            router, host = draft["topology"]["nodes"]
+            router["external_interfaces"] = [
+                {"interface_id": "if-000000000010", "ipv4": "100.64.0.1/29",
+                 "ipv6": "2001:db8:ffff::1/64"},
+            ]
+            host["external_interfaces"] = [{"interface_id": "if-000000000011"}]
+            draft["topology"]["nodes"].append(
+                {**_speaker_node("sp", "sp1"), "external_interfaces": [
+                    {"interface_id": "if-000000000012", "ipv6": "2001:db8:ffff::3/64",
+                     "dhcp6": False}]})
+            saved = await client.put(url, json={"revision": draft["revision"], "document": draft})
+            self.assertEqual(saved.status_code, 200, saved.text)
+            nodes = saved.json()["topology"]["nodes"]
+            self.assertEqual([node.get("external_interfaces") for node in nodes], [
+                router["external_interfaces"], host["external_interfaces"],
+                [{"interface_id": "if-000000000012", "ipv6": "2001:db8:ffff::3/64",
+                  "dhcp6": False}]])
+            self.assertEqual(saved.json()["schema_version"], 4)
+
+        self._as("instructor", exercise)
+
+    def test_a_switch_an_internet_gateway_a_transit_and_a_container_host_refuse_one(self) -> None:
+        refused: Dict[str, Dict[str, Any]] = {
+            "s1": {"id": "sw", "name": "s1", "type": "switch"},
+            "nat1": {"id": "nat", "name": "nat1", "type": "nat",
+                     "subnet": "100.64.0.0/24", "ip": "100.64.0.1"},
+            "tr1": {"id": "tr", "name": "tr1", "type": "transit",
+                    "subnet": "100.64.1.0/24", "ip": "100.64.1.1", "downstream_ids": ["r"]},
+            "c1": {"id": "c", "name": "c1", "type": "container", "image": "alpine:3.20",
+                   "ipv4_gateway": "", "ipv6_gateway": "", "startup": []},
+        }
+
+        kinds = {"s1": "Switch", "nat1": "Internet Gateway",
+                 "tr1": "Transit Internet Gateway", "c1": "Container Host"}
+
+        async def exercise(client: httpx2.AsyncClient) -> None:
+            draft = await self._router_draft(client)
+            url = f"/api/authoring/drafts/{draft['id']}"
+            for name, node in refused.items():
+                with self.subTest(name=name):
+                    changed = json.loads(json.dumps(draft))
+                    changed["topology"]["nodes"].append(
+                        {**node, "external_interfaces": [{"interface_id": "if-000000000013"}]})
+                    response = await client.put(
+                        url, json={"revision": draft["revision"], "document": changed})
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertIn(name, response.json()["detail"])
+                    self.assertIn(f"is a {kinds[name]}, which cannot have an External Interface",
+                                  response.json()["detail"])
+
+        self._as("instructor", exercise)
+
+    def test_an_external_interface_address_is_validated_as_a_link_ends_are(self) -> None:
+        cases = (
+            ({"ipv4": "not-an-address"}, "iface-if-000000000014-ipv4"),
+            ({"ipv4": "2001:db8::1/64"}, "iface-if-000000000014-ipv4"),
+            ({"ipv6": "10.0.0.1/24"}, "iface-if-000000000014-ipv6"),
+            ({"ipv4": "100.64.0.1/29", "dhcp4": True}, "iface-if-000000000014-ipv4"),
+            ({"dhcp4": True}, "iface-if-000000000014-ipv4"),
+            ({"dhcp4": "yes"}, "iface-if-000000000014-ipv4"),
+        )
+
+        async def exercise(client: httpx2.AsyncClient) -> None:
+            draft = await self._router_draft(client)
+            url = f"/api/authoring/drafts/{draft['id']}"
+            for fields, control in cases:
+                with self.subTest(fields=fields):
+                    changed = json.loads(json.dumps(draft))
+                    changed["topology"]["nodes"][0]["external_interfaces"] = [
+                        {"interface_id": "if-000000000014", **fields}]
+                    response = await client.put(
+                        url, json={"revision": draft["revision"], "document": changed})
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertEqual(response.json()["target"]["controlId"], control)
+                    self.assertEqual(response.json()["target"]["id"], "r")
+
+        self._as("instructor", exercise)
+
+    def test_an_external_interface_identity_is_used_once_across_the_draft(self) -> None:
+        async def exercise(client: httpx2.AsyncClient) -> None:
+            draft = await self._router_draft(client)
+            url = f"/api/authoring/drafts/{draft['id']}"
+            draft["topology"]["nodes"][0]["external_interfaces"] = [
+                {"interface_id": "if-000000000001"}]
+            response = await client.put(
+                url, json={"revision": draft["revision"], "document": draft})
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertIn("used more than once", response.json()["detail"])
+
+        self._as("instructor", exercise)
+
+    def test_an_unaddressed_external_interface_is_accepted(self) -> None:
+        async def exercise(client: httpx2.AsyncClient) -> None:
+            draft = await self._router_draft(client)
+            url = f"/api/authoring/drafts/{draft['id']}"
+            draft["topology"]["nodes"][1]["external_interfaces"] = [
+                {"interface_id": "if-000000000015", "ipv4": "", "ipv6": "",
+                 "dhcp4": False}]
+            response = await client.put(
+                url, json={"revision": draft["revision"], "document": draft})
+            self.assertEqual(response.status_code, 200, response.text)
 
         self._as("instructor", exercise)

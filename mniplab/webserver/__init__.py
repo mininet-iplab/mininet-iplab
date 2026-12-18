@@ -513,7 +513,10 @@ def start_server(
         # The logins added there are kept apart, so discarding the Limits
         # never locks a class out.
         server_files = os.path.dirname(registry.groups.path)
-        registry.settings_store = SettingsStore(os.path.join(server_files, SETTINGS_FILE), settings)
+        registry.settings_store = SettingsStore(
+            os.path.join(server_files, SETTINGS_FILE), settings,
+            lambda: list(registry.cross_connects.uplinks),
+        )
         registry.settings_store.load()
         settings.use_login_store(LoginStore(os.path.join(server_files, LOGINS_FILE)))
     info(f"\n*** Starting web server on http://{host}:{port}\n")

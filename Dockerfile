@@ -103,6 +103,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # Networking packages
     openvswitch-switch \
     iproute2 \
+    # Uplink: ethtool turns transmit checksum offload off on a VXLAN device
+    ethtool \
     iputils-ping \
     net-tools \
     bridge-utils \

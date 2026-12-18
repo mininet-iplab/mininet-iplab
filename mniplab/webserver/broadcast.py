@@ -24,6 +24,11 @@ class TopologyBroadcastService:
         self._lock = asyncio.Lock()
 
     async def add_subscriber(self, websocket: WebSocket) -> None:
+        """Subscribe a browser to the feed.
+
+        Args:
+            websocket: The browser connection.
+        """
         async with self._lock:
             self._subscribers.add(websocket)
             logger.info(f"Added topology subscriber (total: {len(self._subscribers)})")
@@ -35,6 +40,9 @@ class TopologyBroadcastService:
 
     async def broadcast(self, message: dict) -> None:
         """Send a JSON message to all connected subscribers.
+
+        Args:
+            message: The message every subscriber receives.
 
         Disconnected subscribers are silently removed.
         """

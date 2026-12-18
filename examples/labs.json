@@ -127,6 +127,37 @@
     "layout": "examples/layouts/secure-bgp-lab.json"
   },
   {
+    "id": "transit-isp-lab",
+    "area": "Inter-domain",
+    "name": "Transit ISP Lab",
+    "description": "An ISP (AS 64500) whose border Router has an External Interface. Connected to a Transit Customer Lab over a Cross-connect, the two peer over eBGP.",
+    "file": "transit-isp-lab.py",
+    "protocols": ["BGP"],
+    "node_count": 3,
+    "persistent_config": true,
+    "assets": [
+      "frr-config/transit-isp-lab/isp1/frr.conf",
+      "frr-config/transit-isp-lab/isp2/frr.conf"
+    ],
+    "guide": "examples/guides/transit-isp-lab.md",
+    "layout": "examples/layouts/transit-isp-lab.json"
+  },
+  {
+    "id": "transit-customer-lab",
+    "area": "Inter-domain",
+    "name": "Transit Customer Lab",
+    "description": "A customer (AS 64510) whose border Router has an External Interface. Connected to a Transit ISP Lab over a Cross-connect, it peers over eBGP with the ISP.",
+    "file": "transit-customer-lab.py",
+    "protocols": ["BGP"],
+    "node_count": 2,
+    "persistent_config": true,
+    "assets": [
+      "frr-config/transit-customer-lab/ce1/frr.conf"
+    ],
+    "guide": "examples/guides/transit-customer-lab.md",
+    "layout": "examples/layouts/transit-customer-lab.json"
+  },
+  {
     "id": "ospf-lab",
     "area": "Intra-domain",
     "name": "OSPF Routing Lab",

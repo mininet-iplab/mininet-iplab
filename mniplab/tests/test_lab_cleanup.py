@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 from mniplab.cleanup import emergency_cleanup
 from mniplab.lab_key import DEFAULT_ALLOCATOR
 from mniplab.net import mnIPLab
+from mniplab.tests.fakes import fake_root_namespace
 from mniplab.tests.labs import discard_unstarted_lab
 
 
@@ -20,6 +21,12 @@ class TestLabScopedCleanup(unittest.TestCase):
         self.tmp_dir = tempfile.mkdtemp()
         self.key1 = "cl1"
         self.key2 = "cl2"
+        fake_root_namespace(self)
+        # The keyed sweep's host commands find nothing; these tests check the Lab's files.
+        silent = patch("mniplab.cleanup._run_command_silent",
+                       return_value=MagicMock(returncode=0, stdout=""))
+        silent.start()
+        self.addCleanup(silent.stop)
 
     def tearDown(self) -> None:
         shutil.rmtree(self.tmp_dir, ignore_errors=True)

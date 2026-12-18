@@ -1,0 +1,57 @@
+{
+  "schema_version": 4,
+  "address_family": "dual",
+  "persistent_config": true,
+  "example": "transit-customer-lab",
+  "seeds": "frr-config/transit-customer-lab",
+  "topology": {
+    "nodes": [
+      {
+        "id": "ce1",
+        "name": "ce1",
+        "type": "router",
+        "protocols": [
+          "BGP"
+        ],
+        "fast_timers": false,
+        "startup": [],
+        "external_interfaces": [
+          {
+            "interface_id": "if-000000000003",
+            "ipv4": "100.64.0.2/29",
+            "ipv6": "2001:db8:ffff::2/64"
+          }
+        ]
+      },
+      {
+        "id": "pc1",
+        "name": "pc1",
+        "type": "host",
+        "ipv4_gateway": "198.51.100.1",
+        "ipv6_gateway": "2001:db8:200::1",
+        "startup": []
+      }
+    ],
+    "links": [
+      {
+        "id": "pc1-ce1",
+        "ends": [
+          {
+            "node_id": "pc1",
+            "interface_id": "if-000000000001",
+            "port": 0,
+            "ipv4": "198.51.100.10/24",
+            "ipv6": "2001:db8:200::10/64"
+          },
+          {
+            "node_id": "ce1",
+            "interface_id": "if-000000000002",
+            "port": 0,
+            "ipv4": "198.51.100.1/24",
+            "ipv6": "2001:db8:200::1/64"
+          }
+        ]
+      }
+    ]
+  }
+}

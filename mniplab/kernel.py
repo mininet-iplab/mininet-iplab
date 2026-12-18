@@ -43,8 +43,8 @@ _OVS_SETUP_HELP = (
     "The container must also see the host's modules. docker-compose.yml mounts\n"
     "/lib/modules:/lib/modules:ro for this reason — keep that mount.\n"
     "\n"
-    "Only labs that create switches need Open vSwitch. Router-only labs run\n"
-    "without it."
+    "Only labs that create switches, and connect to a Cross-connect, need Open\n"
+    "vSwitch. Router-only labs run without it."
 )
 
 

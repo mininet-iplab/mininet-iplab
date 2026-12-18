@@ -120,6 +120,10 @@ class Pool:
             option is omitted.
         reservations: Reservations pinning named clients to fixed addresses,
             each the exception to this Pool rather than a Lease drawn from it.
+        relayed: The Subnet lies outside this Lab, behind a Relay in a Lab
+            this one meets over a Cross-connect. The Pool is served with no
+            Interface or Relay of its own Lab on the Subnet; without the flag,
+            such a CIDR is refused at Lab start as a likely typo.
     """
 
     cidr: str
@@ -130,6 +134,7 @@ class Pool:
     router: str = ""
     dns_server: str = ""
     reservations: Tuple[Reservation, ...] = field(default_factory=tuple)
+    relayed: bool = False
 
     def __post_init__(self) -> None:
         """Validate Pool fields against its inferred address family."""

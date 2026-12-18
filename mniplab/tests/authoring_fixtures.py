@@ -32,7 +32,7 @@ PREPARED = ("static-lab", "ospf-lab", "vlan-lab",
             "static-lab-nat", "nat-lab", "bgp-lab",
             "bgp-path-lab", "bgp-ispixp-lab", "bgp-isp-lab",
             "dhcp-lab", "dns-lab", "dnssec-lab", "bgp-dc-lab",
-            "secure-bgp-lab")
+            "secure-bgp-lab", "transit-isp-lab", "transit-customer-lab")
 
 
 def draft_from_shipped(repository: AuthoringRepository, example_id: str) -> dict:

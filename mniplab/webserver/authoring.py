@@ -86,7 +86,16 @@ def authored_labs_root() -> str:
 class AuthoringRepository:
     """Read and atomically write versioned drafts under the authored-labs root."""
 
-    SCHEMA_VERSION = 3
+    #: Version 4 adds each Router, Host or Speaker's ``external_interfaces``.
+    SCHEMA_VERSION = 4
+    #: Version 3 differs only by lacking that field, so it loads with none.
+    LOADABLE_SCHEMA_VERSIONS = frozenset({3, SCHEMA_VERSION})
+    #: Node types that cannot hold an External Interface, with the names Authoring shows.
+    #: Every other type (Router, Host, Speaker) may hold one.
+    _no_external_interface_kinds = {
+        "switch": "Switch", "nat": "Internet Gateway", "transit": "Transit Internet Gateway",
+        "container": "Container Host",
+    }
     _max_host_name_length = MAX_INTF_NAME_LEN - len("-eth255")
     _name_pattern = re.compile(
         rf"^[A-Za-z][A-Za-z0-9_-]{{0,{_max_host_name_length - 1}}}$"
@@ -728,6 +737,8 @@ class AuthoringRepository:
             if document.get("published_revision") != current["published_revision"]:
                 raise ValueError("The draft's published revision cannot be changed")
             saved = copy.deepcopy(document)
+            # A saved draft is written in the current version, whatever it was loaded as.
+            saved["schema_version"] = self.SCHEMA_VERSION
             saved["revision"] = current["revision"] + 1
             saved["created_at"] = current["created_at"]
             saved["updated_at"] = time.time()
@@ -786,7 +797,7 @@ class AuthoringRepository:
     @classmethod
     def _validate_header(cls, document: Dict[str, Any]) -> None:
         """Check the identity, revision and Catalog fields every draft has."""
-        if document.get("schema_version") != cls.SCHEMA_VERSION:
+        if document.get("schema_version") not in cls.LOADABLE_SCHEMA_VERSIONS:
             raise DraftValidationError("Unsupported Lab Example definition version")
         draft_id = document.get("id")
         if not isinstance(draft_id, str) or not draft_id.startswith("draft-"):
@@ -867,10 +878,20 @@ class AuthoringRepository:
                     item_id=node_id,
                     control_id="host-type" if node_id else None,
                 )
+            if "external_interfaces" in node and node_type in cls._no_external_interface_kinds:
+                raise DraftValidationError(
+                    f"Node '{node.get('name')}' is a {cls._no_external_interface_kinds[node_type]}, "
+                    "which cannot have an External Interface; declare it on a Router, Host or Speaker",
+                    kind="node",
+                    item_id=node_id,
+                    control_id="host-type" if node_id else None,
+                )
             allowed = cls._node_fields[node_type]
             optional = {"subinterfaces", "vrfs", "nat"} if node_type == "router" else set()
             if node_type == "speaker":
                 optional.add("route_generator")
+            if node_type not in cls._no_external_interface_kinds:
+                optional.add("external_interfaces")
             if node_type == "switch":
                 optional |= {"stp", "priority"}
             if node_type in ("host", "router"):
@@ -1301,6 +1322,9 @@ class AuthoringRepository:
                             control_id=f"iface-{interface}-outside",
                         )
             link_ids.add(link_id)
+
+        for node in nodes:
+            cls._external_interfaces(node, interface_ids)
 
         vrf_names = {node["id"]: {item["name"] for item in node.get("vrfs", [])}
                      for node in nodes if node["type"] == "router"}
@@ -2294,31 +2318,81 @@ class AuthoringRepository:
         *,
         node_id: Optional[str] = None,
         interface_id: Optional[str] = None,
+        label: Optional[str] = None,
     ) -> None:
         """A client Interface is left bare for a Learner's DHCP client to address."""
         control_id = f"iface-{interface_id}-{field}" if interface_id else None
+        prefix = label or f"Link '{link_id}'"
         if not isinstance(end[flag], bool):
             raise DraftValidationError(
-                f"Link '{link_id}' {flag} must be true or false",
+                f"{prefix} {flag} must be true or false",
                 kind="node" if node_id else "link",
                 item_id=node_id or link_id,
                 control_id=control_id,
             )
         if end[flag] and node_type != "host":
             raise DraftValidationError(
-                f"Link '{link_id}' DHCP clients must be Hosts",
+                f"{prefix} DHCP clients must be Hosts",
                 kind="node" if node_id else "link",
                 item_id=node_id or link_id,
                 control_id=control_id,
             )
-        if end[flag] and end[field]:
+        if end[flag] and end.get(field):
             raise DraftValidationError(
-                f"Link '{link_id}' DHCP client Interface cannot also have a static "
+                f"{prefix} DHCP client Interface cannot also have a static "
                 f"{field.replace('ip', 'IP')} address",
                 kind="node" if node_id else "link",
                 item_id=node_id or link_id,
                 control_id=control_id,
             )
+
+    @classmethod
+    def _external_interfaces(cls, node: Dict[str, Any], interface_ids: set[str]) -> None:
+        """Check a Node's External Interfaces as a Link end's Interfaces are checked.
+
+        Args:
+            node: A Node already known to be of a type that may hold them.
+            interface_ids: The Interface identities the draft already uses; each
+                External Interface's identity is added to it.
+
+        Raises:
+            DraftValidationError: The list, a field, an identity or an address is invalid.
+        """
+        name, node_id = node["name"], node["id"]
+        label = f"Node '{name}' External Interface"
+        entries = node.get("external_interfaces", [])
+        if not isinstance(entries, list):
+            raise DraftValidationError(
+                f"Node '{name}' External Interfaces must be a list",
+                kind="node", item_id=node_id, control_id="host-name",
+            )
+        for entry in entries:
+            if not isinstance(entry, dict) or not {"interface_id"} <= set(entry) <= {
+                "interface_id", "ipv4", "ipv6", "dhcp4", "dhcp6"
+            }:
+                raise DraftValidationError(
+                    f"{label} fields do not match the Lab Example definition schema",
+                    kind="node", item_id=node_id, control_id="host-name",
+                )
+            interface = entry["interface_id"]
+            if not isinstance(interface, str) or not cls._interface_pattern.fullmatch(interface):
+                raise DraftValidationError(
+                    f"{label} identity is invalid", kind="node", item_id=node_id,
+                )
+            if interface in interface_ids:
+                raise DraftValidationError(
+                    f"Interface identity '{interface}' is used more than once",
+                    kind="node", item_id=node_id,
+                )
+            cls._address(entry.get("ipv4"), 4, node_id, 1, node_id=node_id,
+                         control_id=f"iface-{interface}-ipv4", label=label)
+            cls._address(entry.get("ipv6"), 6, node_id, 1, node_id=node_id,
+                         control_id=f"iface-{interface}-ipv6", label=label)
+            for flag, field in (("dhcp4", "ipv4"), ("dhcp6", "ipv6")):
+                if flag in entry:
+                    cls._dhcp_client(entry, flag, field, node["type"], node_id,
+                                     node_id=node_id, interface_id=interface, label=label)
+            interface_ids.add(interface)
 
     @classmethod
     def _dhcp_pool_error_control(cls, pool: Any, pool_index: int, message: str = "") -> str:
@@ -2512,10 +2586,11 @@ class AuthoringRepository:
         *,
         node_id: Optional[str] = None,
         control_id: Optional[str] = None,
+        label: Optional[str] = None,
     ) -> None:
         if value in (None, ""):
             return
-        label = f"Link '{link_id}' Interface {end_index}"
+        label = label or f"Link '{link_id}' Interface {end_index}"
         kind = "node" if node_id else "link"
         item_id = node_id if node_id else link_id
         if not isinstance(value, str):
@@ -2856,7 +2931,7 @@ class AuthoringRepository:
         """
         if not cls._python_keys <= set(document) <= cls._python_keys | {"lesson_files"}:
             raise DraftValidationError("Draft fields do not match the Python Lab Example schema")
-        if document.get("schema_version") != cls.SCHEMA_VERSION:
+        if document.get("schema_version") not in cls.LOADABLE_SCHEMA_VERSIONS:
             raise DraftValidationError("Unsupported Lab Example definition version")
         cls._validate_header(document)
         source = document.get("python")
@@ -3274,8 +3349,9 @@ class AuthoringRepository:
 def shipped_definition(example_id: str, examples_dir: str) -> Dict[str, Any]:
     """Read a shipped Lab Example as its Canvas definition.
 
-    ``examples/definitions/<id>.json`` holds only the Topology and where its
-    Seeds live; the Seeds, Catalog row, Guide and Layout stay in their
+    ``examples/definitions/<id>.json`` holds the Topology, where its Seeds
+    live and, for an Example that declares something the Canvas cannot draw,
+    its Code section; the Seeds, Catalog row, Guide and Layout stay in their
     shipped files, read here so nothing is maintained twice. Each Router's
     FRR configuration is its Seed's ``frr.conf`` without the header the Lab
     writes itself. An example without Seeds, whose Routers take their text
@@ -3287,7 +3363,8 @@ def shipped_definition(example_id: str, examples_dir: str) -> Dict[str, Any]:
 
     Returns:
         The ``schema_version``, ``catalog``, ``topology``, ``guide`` and
-        ``layout`` of a draft, with no Catalog id.
+        ``layout`` of a draft, with no Catalog id, and its ``code_section``
+        when the definition carries a non-empty one.
 
     Raises:
         DraftNotFoundError: The example has no prepared definition.
@@ -3344,7 +3421,7 @@ def shipped_definition(example_id: str, examples_dir: str) -> Dict[str, Any]:
     for index, node in enumerate(item for item in topology["nodes"] if item["id"] not in positions):
         positions[node["id"]] = {"x": 120 + (index % 5) * 180,
                                  "y": 120 + (index // 5) * 180}
-    return {
+    definition = {
         "schema_version": prepared["schema_version"],
         "catalog": {
             "id": None, "name": row["name"], "description": row.get("description", ""),
@@ -3357,6 +3434,9 @@ def shipped_definition(example_id: str, examples_dir: str) -> Dict[str, Any]:
         "guide": guide,
         "layout": {"version": 1, "nodes": positions},
     }
+    if prepared.get("code_section"):
+        definition["code_section"] = prepared["code_section"]
+    return definition
 
 
 def has_code_section(document: Dict[str, Any]) -> bool:

@@ -253,7 +253,7 @@ class NativePackageExportTests(AuthoringAPIFixture):
                 variants.append(("unhashable-" + field, {**base,
                     prefix + "iplab-package.json": json.dumps({**manifest, "files": bad_records}).encode()}))
             variants += [
-                ("schema", {**base, prefix + "definition.json": json.dumps({**definition, "schema_version": 4}).encode()}),
+                ("schema", {**base, prefix + "definition.json": json.dumps({**definition, "schema_version": 5}).encode()}),
                 ("catalog-name", {**base, prefix + "definition.json": json.dumps({**definition, "catalog": {**definition["catalog"], "name": 5}}).encode()}),
                 ("runtime-layout", {**base, prefix + "examples/layouts/routed-lesson.json": b'{"version":1,"nodes":[]}'}),
                 ("duplicate-manifest-key", {**base, prefix + "iplab-package.json": b'{"version":1,' + base[prefix + "iplab-package.json"][1:]}),

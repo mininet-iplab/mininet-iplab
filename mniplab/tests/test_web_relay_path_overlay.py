@@ -17,6 +17,7 @@ Covers the core Relay Path overlay:
 - Polite live region announcements to #topology-live-region on activation, preview, and dismissal.
 """
 
+import tempfile
 from typing import Any
 
 import pytest
@@ -37,6 +38,22 @@ AUTHORED_LAYOUT = {
 
 class WebRelayPathOverlayTests(LiveServerCase):
     """Verifies Relay Path overlay rendering, interaction, and accessibility."""
+
+    def _assert_terminus_clear(self, page: Page) -> None:
+        """Assert the terminus marker is above every Node and badge and overlaps none."""
+        result = page.evaluate("""() => {
+            const marker = document.querySelector('.layer-relay-termini .relay-terminus');
+            const box = marker.getBoundingClientRect();
+            const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+            const hits = [...document.querySelectorAll('.layer-nodes .node, .layer-nodes .topology-badge')]
+                .map(el => [el.getAttribute('class'), el.getBoundingClientRect()])
+                .filter(([, r]) => !(box.right <= r.left || box.left >= r.right
+                    || box.bottom <= r.top || box.top >= r.bottom))
+                .map(([c]) => c);
+            return { onTop: marker.contains(hit), hits };
+        }""")
+        self.assertTrue(result["onTop"])
+        self.assertEqual(result["hits"], [])
 
     def _basic_relay_topology(self) -> dict[str, Any]:
         """Return a 3-node topology with a single-family relay on r2."""
@@ -406,7 +423,7 @@ class WebRelayPathOverlayTests(LiveServerCase):
 
             # 4. Unreachable floating terminus and drag tracking
             self._reset_simulation(page)
-            unreachable_topo = {
+            unreachable_topo: dict[str, Any] = {
                 "nodes": [
                     {
                         "id": "r3",
@@ -445,15 +462,19 @@ class WebRelayPathOverlayTests(LiveServerCase):
             page.locator(".node[aria-label*='r3']").dispatch_event("click")
             page.wait_for_timeout(150)
 
-            terminus = page.locator(".layer-relay-paths .relay-unreachable-terminus")
+            terminus = page.locator(".layer-relay-termini .relay-terminus")
             self.assertEqual(terminus.count(), 1)
-            self.assertIn("10.99.0.1 (Unreachable)", terminus.text_content() or "")
+            self.assertEqual(terminus.locator("text").text_content(), "⚠️ 10.99.0.1 (no Node owns it)")
             self.assertEqual(terminus.get_attribute("tabindex"), "0")
             self.assertEqual(terminus.get_attribute("role"), "img")
-            self.assertIn("10.99.0.1", terminus.get_attribute("aria-label") or "")
-            self.assertIn("translate(210, 200)", terminus.get_attribute("transform") or "")
+            warning = "DHCP Service at 10.99.0.1: no Node in this Lab owns this address"
+            self.assertEqual(terminus.get_attribute("aria-label"), warning)
+            self.assertEqual(terminus.locator("title").text_content(), warning)
+            self.assertIn("relay-terminus-warning", terminus.get_attribute("class") or "")
+            self._assert_terminus_clear(page)
 
-            updated_transform = page.evaluate("""async () => {
+            before = terminus.get_attribute("transform")
+            page.evaluate("""async () => {
                 const { ticked } = await import('/static/js/topology/renderer.js');
                 const { appState: state } = await import('/static/js/state/app-state.js');
                 const node = state.simulation ? state.simulation.nodes().find(n => n.id === 'r3') : null;
@@ -461,10 +482,49 @@ class WebRelayPathOverlayTests(LiveServerCase):
                     node.x += 100;
                     ticked();
                 }
-                return document.querySelector('.layer-relay-paths .relay-unreachable-terminus')?.getAttribute('transform');
             }""")
-            self.assertIsNotNone(updated_transform)
-            self.assertIn("translate(310, 200)", updated_transform or "")
+            after = terminus.get_attribute("transform")
+            self.assertNotEqual(before, after)
+            self._assert_terminus_clear(page)
+
+            # 4b. A Service in another Lab: the Router has an External Interface
+            self._reset_simulation(page)
+            outside_topo: dict[str, Any] = {
+                **unreachable_topo,
+                "external_interfaces": [{"node": "r3", "interface": "r3-eth0", "addresses": []}],
+                "relays": [{**unreachable_topo["relays"][0], "server_ip": "203.0.113.67", "outside_via": ["r3-eth0"]}],
+            }
+            self.render_topology(page, outside_topo, authored_unreachable)
+            page.locator(".node[aria-label*='r3']").dispatch_event("click")
+            page.wait_for_timeout(150)
+
+            terminus = page.locator(".layer-relay-termini .relay-terminus")
+            self.assertEqual(terminus.count(), 1)
+            self.assertEqual(terminus.locator("text").text_content(), "203.0.113.67 · outside this Lab")
+            outside = "DHCP Service at 203.0.113.67 is outside this Lab, reached through r3-eth0"
+            self.assertEqual(terminus.get_attribute("aria-label"), outside)
+            self.assertEqual(terminus.locator("title").text_content(), outside)
+            self.assertIn("relay-terminus-outside", terminus.get_attribute("class") or "")
+            self.assertNotIn("⚠️", terminus.inner_html())
+            self._assert_terminus_clear(page)
+            page.evaluate("""async () => {
+                const { ticked } = await import('/static/js/topology/renderer.js');
+                const { appState: state } = await import('/static/js/state/app-state.js');
+                state.simulation.nodes().find(n => n.id === 'r3').x += 100;
+                ticked();
+            }""")
+            self._assert_terminus_clear(page)
+            screenshots = self.enterContext(tempfile.TemporaryDirectory())
+            for theme in ("light", "dark"):
+                page.evaluate("t => document.documentElement.setAttribute('data-theme', t)", theme)
+                page.wait_for_timeout(100)
+                page.screenshot(path=f"{screenshots}/relay-outside-marker-{theme}.png")
+            page.evaluate("() => document.documentElement.setAttribute('data-theme', 'light')")
+            self.assertEqual(
+                page.evaluate("async () => (await import('/static/js/topology/relay-paths.js')).formatRelayAnnouncement("
+                              "(await import('/static/js/state/app-state.js')).appState.currentTopology.relays[0])"),
+                "Relay path active: h3 via r3 to 203.0.113.67 (outside this Lab) (IPv4)",
+            )
 
             # 5. End-to-end lab rendering (dhcp-lab)
             self._reset_simulation(page)

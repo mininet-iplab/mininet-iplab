@@ -1,5 +1,6 @@
 """Generated Python and Python-based Lab Examples through the HTTP API."""
 
+import ast
 import io
 import json
 import os
@@ -1039,7 +1040,7 @@ class ShippedRecipeCopyTests(AuthoringAPIFixture):
     def test_every_shipped_recipe_preserves_source_and_declared_assets(self) -> None:
         root = Path(__file__).resolve().parents[2]
         rows = json.loads((root / 'examples/labs.json').read_text())
-        self.assertEqual(len(rows), 14)
+        self.assertEqual(len(rows), 16)
         seed_count = 0
 
         async def exercise(client):
@@ -1068,7 +1069,7 @@ class ShippedRecipeCopyTests(AuthoringAPIFixture):
                     self.assertEqual(draft['layout'], json.loads(layout.read_text()) if layout.exists()
                                      else {'version': 1, 'nodes': {}})
                     self.assertIsNone(draft['catalog']['id'])
-            self.assertEqual(seed_count, 56)
+            self.assertEqual(seed_count, 59)
 
         self._as('instructor', exercise)
 
@@ -1170,3 +1171,42 @@ class ShippedRecipeCopyTests(AuthoringAPIFixture):
 
             with patch('mniplab.webserver.api.resolve_examples_dir', return_value=str(examples)):
                 self._as('instructor', exercise)
+
+
+@pytest.mark.unit
+class GeneratedExternalInterfaceAPITests(AuthoringAPIFixture):
+    """Each External Interface is one addExternalInterface call, after the Links."""
+
+    def test_each_external_interface_is_called_after_the_links_with_only_the_fields_given(self) -> None:
+        async def exercise(client):
+            draft = await self._router_draft(client)
+            router, host = draft["topology"]["nodes"]
+            router["external_interfaces"] = [
+                {"interface_id": "if-000000000010", "ipv4": "100.64.0.1/29"}]
+            host["external_interfaces"] = [{"interface_id": "if-000000000011", "dhcp4": True}]
+            url = f"/api/authoring/drafts/{draft['id']}"
+            saved = await client.put(url, json={"revision": draft["revision"], "document": draft})
+            self.assertEqual(saved.status_code, 200, saved.text)
+            source = (await client.get(url + "/python")).json()["source"]
+
+            build = next(node for node in ast.parse(source).body
+                         if isinstance(node, ast.FunctionDef) and node.name == "build_network")
+            statements = [node for node in build.body if isinstance(node, ast.Expr)]
+            external = [node for node in statements if "addExternalInterface" in ast.unparse(node)]
+            self.assertEqual([ast.unparse(node) for node in external], [
+                "net.addExternalInterface(r1, params={'ip': '100.64.0.1/29'})",
+                "net.addExternalInterface(h1, params={'dhcp4': True})",
+            ])
+            last_link = max(node.lineno for node in statements if "addLink" in ast.unparse(node))
+            self.assertTrue(all(node.lineno > last_link for node in external))
+
+        self._as("instructor", exercise)
+
+    def test_a_draft_without_external_interfaces_calls_none(self) -> None:
+        async def exercise(client):
+            draft = await self._router_draft(client)
+            url = f"/api/authoring/drafts/{draft['id']}"
+            source = (await client.get(url + "/python")).json()["source"]
+            self.assertNotIn("addExternalInterface", source)
+
+        self._as("instructor", exercise)

@@ -18,19 +18,23 @@ import glob
 import ipaddress
 import json
 import os
+import re
+import shlex
 import signal
 import threading
 import time
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
 
+from mniplab.crossconnect import bridge as cross_connect_bridge
+from mniplab.crossconnect.values import CrossConnectName, Mtu
 from mniplab.dhcp.leases import LeaseQueryService
 from mniplab.dhcp.pool_service import PoolService
 from mniplab.dhcp.relay_activity import RelayActivityQueryService
 from mniplab.dns.control_client import KnotControlClient
 from mniplab.dns.query import DNSQueryService
 from mniplab.dns.record_service import DNSRecordService
-from mniplab.errors import LinkError
+from mniplab.errors import LinkError, NetworkError
 from mniplab.exabgp.models import BGPRoute
 from mniplab.exabgp.query import SpeakerQueryService
 from mniplab.exabgp.routes import SpeakerRouteService
@@ -46,6 +50,9 @@ from mniplab.rpki.query import RPKIQueryService
 from mniplab.switch import SwitchService, parse_bridge_id
 from mniplab.topology import TopologyBuilder
 from mniplab.utils import host_network_refusal, is_drawn, is_hidden, lives_in_host_network
+
+if TYPE_CHECKING:
+    from mniplab.net import ExternalInterface
 
 logger = get_logger(__name__)
 
@@ -436,6 +443,91 @@ class LabHandle:
         """Check ``source`` and return the address or name a test of ``destination`` uses."""
         return self._invoke("resolve_test_target", source, destination, ipv6)
 
+    # -- External Interfaces -----------------------------------------------
+
+    def external_interfaces(self) -> List[Dict[str, Any]]:
+        """Return each External Interface, with its addresses, connected state and the Lab's ASes.
+
+        Each entry carries the ``node``, the Interface's ``interface`` name,
+        its ``addresses``, whether it is ``joined`` to a Cross-connect, and
+        ``asns``: the sorted Autonomous Systems of every BGP Router's running
+        configuration. The Cross-connect's name is never in an entry.
+
+        Returns:
+            One entry per External Interface, in declaration order.
+        """
+        return self._invoke("external_interfaces")
+
+    def join_cross_connect(self, node: str, interface: str, name: CrossConnectName, rstp: bool = True) -> Dict[str, Any]:
+        """Connect an External Interface to the named Cross-connect, making it if absent.
+
+        Connecting to the Cross-connect it is already on changes nothing.
+
+        Args:
+            node: The Node the External Interface is on.
+            interface: The External Interface's name.
+            name: The Cross-connect's name, in the Cross-connect grammar.
+            rstp: Whether the Cross-connect's bridge runs RSTP, when this
+                connect makes it.
+
+        Returns:
+            The External Interface's entry, as ``external_interfaces`` lists
+            it, now connected.
+
+        Raises:
+            ValueError: No such External Interface, a name outside the
+                Cross-connect grammar, or the Interface is connected to another
+                Cross-connect.
+        """
+        return self._invoke("join_cross_connect", node, interface, name, rstp)
+
+    def leave_cross_connect(self, node: str, interface: str) -> Dict[str, Any]:
+        """Take an External Interface off its Cross-connect; leaving when none, changes nothing.
+
+        Args:
+            node: The Node the External Interface is on.
+            interface: The External Interface's name.
+
+        Returns:
+            The External Interface's entry, now off every Cross-connect.
+
+        Raises:
+            ValueError: No such External Interface.
+        """
+        return self._invoke("leave_cross_connect", node, interface)
+
+    def set_external_carrier(self, node: str, interface: str, up: bool) -> Dict[str, Any]:
+        """Give an External Interface its carrier back, or cut it, and keep it on its Cross-connect.
+
+        While it is cut the Node sees no carrier, as a pulled cable shows, and
+        the Interface stays a member of its Cross-connect.
+
+        Args:
+            node: The Node the External Interface is on.
+            interface: The External Interface's name.
+            up: True to restore the carrier, False to cut it.
+
+        Returns:
+            The External Interface's entry, as ``external_interfaces`` lists it.
+
+        Raises:
+            ValueError: No such External Interface, or the host refused the change.
+        """
+        return self._invoke("set_external_carrier", node, interface, up)
+
+    def set_external_mtu(self, node: str, interface: str, mtu: Mtu) -> None:
+        """Set an External Interface's MTU, the Node's end and the host-side end together.
+
+        Args:
+            node: The Node the External Interface is on.
+            interface: The External Interface's name.
+            mtu: The MTU, in bytes; 1500 restores the default.
+
+        Raises:
+            ValueError: No such External Interface, or either end refused the MTU.
+        """
+        self._invoke("set_external_mtu", node, interface, mtu)
+
 
 #: Every operation a handle serves, by name; the RPC server's allowlist.
 OPERATIONS = frozenset(
@@ -538,6 +630,7 @@ class LocalLabHandle(LabHandle):
         for link in getattr(self.net, "links", []):
             for near, far in ((link.intf1, link.intf2), (link.intf2, link.intf1)):
                 peers[id(near)] = far.node
+        external = {id(entry.intf) for entry in getattr(self.net, "external_interfaces", [])}
         interfaces = []
         for intf in node.intfList():
             peer = peers.get(id(intf))
@@ -551,6 +644,7 @@ class LocalLabHandle(LabHandle):
                 "addresses": addresses,
                 "peer": peer.name if peer is not None and drawn else None,
                 "drawn": drawn,
+                "external": id(intf) in external,
             })
         return interfaces
 
@@ -851,6 +945,86 @@ class LocalLabHandle(LabHandle):
 
     def _op_resolve_test_target(self, *args: Any) -> str:
         return NetworkTestService.resolve_test_target(self.net, *args)
+
+    def _op_external_interfaces(self) -> List[Dict[str, Any]]:
+        asns = self._lab_asns()
+        return [{**entry, "asns": asns} for entry in self.net.external_interfaces_state()]
+
+    def _op_join_cross_connect(self, node_name: str, interface: str, name: str, rstp: bool = True) -> Dict[str, Any]:
+        name = CrossConnectName(name)
+        external = self._external(node_name, interface)
+        current = cross_connect_bridge.joined_to(external.host_end)
+        if current is not None and current != name:
+            raise ValueError(
+                f"{interface} on {node_name} is already connected to another Cross-connect; "
+                "disconnect it first"
+            )
+        try:
+            cross_connect_bridge.join(external.host_end, name, rstp)
+        except (LinkError, NetworkError) as e:
+            raise ValueError(f"Failed to connect {interface} on {node_name}: {e}") from e
+        return self._external_entry(node_name, interface)
+
+    def _op_leave_cross_connect(self, node_name: str, interface: str) -> Dict[str, Any]:
+        external = self._external(node_name, interface)
+        try:
+            cross_connect_bridge.leave(external.host_end)
+        except LinkError as e:
+            raise ValueError(f"Failed to disconnect {interface} on {node_name} from its Cross-connect: {e}") from e
+        return self._external_entry(node_name, interface)
+
+    def _op_set_external_carrier(self, node_name: str, interface: str, up: bool) -> Dict[str, Any]:
+        external = self._external(node_name, interface)
+        try:
+            cross_connect_bridge.set_link_up(external.host_end, up)
+        except LinkError as e:
+            action = "enable" if up else "disable"
+            raise ValueError(f"Failed to {action} {interface} on {node_name}: {e}") from e
+        return self._external_entry(node_name, interface)
+
+    def _op_set_external_mtu(self, node_name: str, interface: str, mtu: int) -> None:
+        mtu = Mtu(mtu)
+        external = self._external(node_name, interface)
+        try:
+            cross_connect_bridge.set_mtu(external.host_end, mtu)
+        except LinkError as e:
+            raise ValueError(f"Failed to set the MTU of {interface} on {node_name}: {e}") from e
+        refused = external.node.cmd(f"ip link set {shlex.quote(external.intf.name)} mtu {mtu}").strip()
+        if refused:
+            raise ValueError(f"Failed to set the MTU of {interface} on {node_name}: {refused}")
+
+    def _external(self, node_name: str, interface: str) -> ExternalInterface:
+        """Return the External Interface record of ``node_name``'s ``interface``.
+
+        Raises:
+            ValueError: No such External Interface in this Lab.
+        """
+        for external in getattr(self.net, "external_interfaces", []):
+            if external.node.name == node_name and external.intf.name == interface:
+                return external
+        raise ValueError(f"No External Interface {interface} on {node_name}")
+
+    def _external_entry(self, node_name: str, interface: str) -> Dict[str, Any]:
+        """Return one External Interface as the listing shows it."""
+        return next(
+            entry for entry in self._op_external_interfaces()
+            if entry["node"] == node_name and entry["interface"] == interface
+        )
+
+    def _lab_asns(self) -> List[int]:
+        """Return the sorted Autonomous Systems of the Lab's BGP Routers.
+
+        Each Router's running configuration is read, VRF stanzas included;
+        a Node that is not an FRR Router answers no configuration and is skipped.
+        """
+        asns: Set[int] = set()
+        for node in self.net.hosts:
+            if lives_in_host_network(node):
+                continue
+            result = RoutingQueryService.run_vtysh(self.net, node.name, "show running-config")
+            if result["success"]:
+                asns.update(int(asn) for asn in re.findall(r"^router bgp (\d+)", result["output"], re.MULTILINE))
+        return sorted(asns)
 
 
 def _wait_until_idle(nodes: List[Any], timeout: float) -> bool:

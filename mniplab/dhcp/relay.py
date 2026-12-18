@@ -309,8 +309,7 @@ class DHCPRelayDiagnostics:
                 continue
 
             from mniplab.provisioners import DHCPProvisioner
-            relay_match = DHCPProvisioner._find_relay_covering_subnet(net, cidr)
-            if relay_match is None:
+            if not DHCPProvisioner.is_relayed(net, pool):
                 for res in mac_reservations:
                     warnings.append(
                         f"DHCPv6 Pool on Subnet {cidr}: Reservation for {res.ip} "

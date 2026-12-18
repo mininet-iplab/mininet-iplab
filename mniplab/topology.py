@@ -254,9 +254,16 @@ class TopologyBuilder:
 
         relays = TopologyBuilder._resolve_relays(lab, visible_hosts)
 
+        drawn = {node["id"] for node in nodes}
+        external_interfaces = [
+            entry for entry in TopologyBuilder._external_interfaces(lab)
+            if entry["node"] in drawn
+        ]
+
         return {
             "nodes": nodes,
             "links": links,
+            "external_interfaces": external_interfaces,
             "relays": relays,
             "translators": TopologyBuilder._translators(lab),
         }
@@ -343,10 +350,15 @@ class TopologyBuilder:
             visible_hosts: List of non-hidden hosts in the lab.
 
         Returns:
-            List of resolved relay dictionaries.
+            List of resolved relay dictionaries. ``outside_via`` names the
+            relaying Router's External Interfaces: a Service no Node of this
+            Lab owns may live in another Lab behind one of them.
         """
         resolved_relays: List[Dict[str, Any]] = []
         all_hosts = getattr(lab, 'hosts', [])
+        external_by_node: Dict[str, List[str]] = {}
+        for entry in TopologyBuilder._external_interfaces(lab):
+            external_by_node.setdefault(entry["node"], []).append(entry["interface"])
 
         for host in visible_hosts:
             host_relays = getattr(host, 'relays', None)
@@ -507,6 +519,7 @@ class TopologyBuilder:
                     "server_ip": server_ip_str,
                     "target_node": target_node,
                     "reachable": reachable,
+                    "outside_via": list(external_by_node.get(host.name, [])),
                     "subnets": raw_subnets,
                     "client_nodes": client_nodes,
                     "intermediate_switch": intermediate_switch,
@@ -552,4 +565,33 @@ class TopologyBuilder:
             {"node": node.name, "interface": intf_name}
             for host in lab.hosts
             for node, intf_name in router_translators(host)
+        ]
+
+    @staticmethod
+    def _external_interfaces(lab: Any) -> List[Dict[str, Any]]:
+        """Return the Lab's External Interfaces, each with only the fields a Learner may see.
+
+        ``external_interfaces_state()`` reports each Interface's ``node``,
+        ``interface``, ``addresses`` and whether it is connected, and nothing
+        else. The Lab never reports a Cross-connect's name or its state: the
+        server adds each viewer's ``state`` (and, when linked, ``far_end``) from
+        the Cross-connect service, so this filter keeps only the three fields
+        the Lab owns.
+
+        Args:
+            lab: The running Lab; a Lab without External Interfaces has no such method.
+
+        Returns:
+            One entry per External Interface, with ``node``, ``interface`` and ``addresses``.
+        """
+        state = getattr(lab, "external_interfaces_state", None)
+        if state is None:
+            return []
+        return [
+            {
+                "node": entry["node"],
+                "interface": entry["interface"],
+                "addresses": list(entry["addresses"]),
+            }
+            for entry in state()
         ]

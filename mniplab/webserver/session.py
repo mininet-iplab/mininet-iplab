@@ -6,6 +6,7 @@ SessionRegistry is a thin facade that composes focused services:
 - per Lab: a PromptService and a TopologyBroadcastService
 - the Groups and their Assignments
 - the CaptureService, whose Packet Captures end with their Lab
+- the CrossConnectService, whose memberships end with their Lab
 """
 
 import asyncio
@@ -30,6 +31,7 @@ from .capture import (
     is_switch,
 )
 from .capture_spawner import build_capture_command, ring_files
+from .cross_connect import CrossConnectService
 from .network_tool import build_bandwidth_argv, build_tool_argv
 from .config import settings
 from .groups import Groups
@@ -70,6 +72,12 @@ class SessionRegistry:
         self.terminal_service = TerminalService()
         # Every Packet Capture, shared by whoever watches its Interface.
         self.capture_service = CaptureService()
+        # The Cross-connects the Instructor joins External Interfaces to, in memory only.
+        self.cross_connects = CrossConnectService(
+            self.lab_service, self._run,
+            lambda: [g["name"] for g in self.groups.list_groups()],
+            publish=lambda key: self.broadcast_topology_update(key),
+        )
         # Reads a translating Router's connection tracking table.
         self.nat_table_reader: Any = NATTableReader()
         # The manager's feed: which Lab is alive, for every signed-in
@@ -218,6 +226,7 @@ class SessionRegistry:
             result = await self.lab_service.stop_lab(key, self.terminal_service)
         finally:
             KnotControlClient.clear_baselines()
+            await self.cross_connects.drop_lab(key)
         return result
 
     async def stop_all(self) -> List[dict]:
@@ -230,10 +239,14 @@ class SessionRegistry:
         for lab in self.lab_service.labs():
             if lab.child is not None:
                 results.append(await self.stop_lab(lab.key))
+        # The Labs' stops have taken their Uplinks down; this takes down what is left.
+        await self.cross_connects.shutdown()
         return results
 
     async def _on_lab_exited(self, key: str, reason: str) -> None:
         """Close every Terminal of a Lab whose process ended, and tell the browsers.
+
+        Its Cross-connect memberships end with it, and an emptied Cross-connect goes.
 
         Args:
             key: The Lab's key.
@@ -241,6 +254,7 @@ class SessionRegistry:
         """
         await self.capture_service.stop_lab_captures(key, f"{LAB_STOPPED_REASON} ({reason})")
         await self.terminal_service.close_lab_terminals(key, f"{LAB_STOPPED_REASON} ({reason})")
+        await self.cross_connects.drop_lab(key)
         logger.info(f"Lab {key} ended: {reason}")
         await self.broadcast_status_update()
 
@@ -258,13 +272,16 @@ class SessionRegistry:
         return status
 
     async def broadcast_topology_update(self, key: str) -> None:
-        """Send a Lab's Topology to every browser on its feed.
+        """Send a Lab's Topology to every browser on its feed, each Instructor's with the Cross-connect names.
 
         Args:
             key: The Lab's key.
         """
-        topology = await self.get_topology(key)
-        await self.feed(key).broadcast({"type": "topology_update", "data": topology})
+        if self.lab_service.get(key) is None:
+            return
+        topology = await self._run(key, lambda h: h.topology())
+        connected = await self._with_connections(key, topology)
+        await self.feed(key).broadcast({"type": "topology_update", "data": connected})
 
     async def broadcast_status_update(self) -> None:
         """Tell every browser on the Labs feed about the Lab it may see."""
@@ -343,7 +360,23 @@ class SessionRegistry:
         lab = self.lab_service.get(key)
         if lab is None:
             return {"error": "No lab running"}
-        return await self._run(key, lambda h: h.topology())
+        topology = await self._run(key, lambda h: h.topology())
+        return await self._with_connections(key, topology)
+
+    async def _with_connections(self, key: str, topology: dict) -> dict:
+        """Return a Lab's Topology with each External Interface's connection state.
+
+        Args:
+            key: The Lab's key.
+            topology: The Lab's Topology, as the Lab reports it.
+
+        Returns:
+            The Topology, with its ``external_interfaces`` carrying ``state`` and the rest.
+        """
+        externals = await self.cross_connects.annotate_externals(
+            key, topology.get("external_interfaces", []),
+        )
+        return {**topology, "external_interfaces": externals}
 
     async def _run(
         self,

@@ -13,19 +13,46 @@ from __future__ import annotations
 import asyncio
 import os
 import select
+import shlex
 import shutil
 import socket
+import subprocess
 import tempfile
 import threading
 import time
+import unittest
 import weakref
-from typing import Any, Callable, Dict, List, Optional, Tuple
-from unittest.mock import patch
+from types import SimpleNamespace
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, cast
+from unittest.mock import MagicMock, patch
 
 from mniplab.cli import mnIPLabCLI
+from mniplab.crossconnect.values import FarEnd
+from mniplab.errors import LinkError
 from mniplab.lab_path import LabPathResolverMixin
 from mniplab.switch import SubinterfaceMixin
 from mniplab.webserver import auth
+
+
+def wait_until(condition: Callable[[], bool], timeout: float = 5.0) -> None:
+    """Poll ``condition`` until it holds, or fail after ``timeout`` seconds.
+
+    Args:
+        condition: The probe to poll.
+        timeout: Seconds to wait before failing.
+
+    Raises:
+        AssertionError: If the condition does not hold in time.
+    """
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError("condition not met in time")
+        time.sleep(0.05)
+
+
+#: Seconds a joined Lab's port waits before it forwards: RSTP's auto-edge delay.
+AUTO_EDGE_WAIT = 4
 
 
 class CommandRecorder:
@@ -108,6 +135,704 @@ class CommandRecorder:
                 return response
 
         return ''
+
+
+class FakeIp:
+    """Stands in for ``ip`` in the root namespace: devices and what they are enslaved to.
+
+    A device enslaved to an Open vSwitch bridge is one :class:`FakeOvsVsctl`
+    adds a port for; it shows ``master ovs-system``, as the kernel does.
+
+    Attributes:
+        devices: Every device by name, with its master's name or None.
+        up: The devices that are administratively up.
+        mtus: Each device's MTU that was set; 1500 when none was.
+        vxlans: Each VXLAN device's ``ip link add`` arguments after its name.
+        addresses: Each address assigned to a device, as ``(device, cidr)``.
+        commands: Each command issued, joined with spaces, in order.
+        deleted: The devices deleted, in order.
+        failures: The commands set to fail, each as ``(words, answer, times left)``; see :meth:`fail_next`.
+    """
+
+    def __init__(self) -> None:
+        self.failures: List[Tuple[Tuple[str, ...], Any, Optional[int]]] = []
+        self.devices: Dict[str, Optional[str]] = {}
+        self.up: Set[str] = set()
+        self.mtus: Dict[str, int] = {}
+        self.vxlans: Dict[str, List[str]] = {}
+        self.addresses: List[Tuple[str, str]] = []
+        self.commands: List[str] = []
+        self.deleted: List[str] = []
+
+    def add_host_end(self, name: str) -> None:
+        """Add a device with no master, as a veth's root-namespace end is."""
+        self.devices[name] = None
+
+    def fail_next(self, *words: str, stderr: str = 'failed', returncode: int = 1,
+                  error: Optional[BaseException] = None, times: Optional[int] = 1) -> None:
+        """Make the next command that matches fail, whichever host tool it runs.
+
+        A command matches when its first word is ``words[0]`` and every other
+        word is among its arguments, in order. The command is not run: it
+        returns the failure, or, with ``error``, raises it from ``subprocess.run``
+        as a tool that is missing or that timed out does.
+
+        Args:
+            *words: The tool, then arguments the command must carry: ``'ovs-ofctl', 'packet-out'``.
+            stderr: What the failed command prints.
+            returncode: The failed command's return code.
+            error: An exception to raise instead of returning a result.
+            times: How many matching commands fail; None for every one.
+        """
+        answer = error if error is not None else _result(returncode, stderr=stderr)
+        self.failures.append((words, answer, times))
+
+    def take_failure(self, argv: Sequence[str]) -> Any:
+        """Return the failure set for a command, or None when it is to run.
+
+        Args:
+            argv: The command and its arguments.
+
+        Returns:
+            The result or the exception to raise, or None.
+        """
+        for index, (words, answer, times) in enumerate(self.failures):
+            if argv[:1] != list(words[:1]):
+                continue
+            rest = iter(argv[1:])
+            if not all(word in rest for word in words[1:]):
+                continue
+            if times is not None:
+                if times <= 1:
+                    del self.failures[index]
+                else:
+                    self.failures[index] = (words, answer, times - 1)
+            return answer
+        return None
+
+    def add_address(self, device: str, cidr: str) -> None:
+        """Assign an address to a device, as the host's own configuration holds it.
+
+        Args:
+            device: The device's name.
+            cidr: The address with its prefix length, such as ``192.0.2.1/24``.
+        """
+        self.addresses.append((device, cidr))
+
+    def __call__(self, *args: str) -> subprocess.CompletedProcess:
+        """Answer one ``ip`` command the way the kernel would."""
+        self.commands.append(' '.join(args))
+        if args[:3] == ('-o', 'link', 'show'):
+            return self._show(args[3:])
+        if args == ('-o', 'link'):
+            return self._show(())
+        if args[:3] == ('-o', 'addr', 'show'):
+            return self._addresses()
+        if args[:2] == ('link', 'add'):
+            return self._add(args[2], args[3:])
+        if args[:2] == ('link', 'set'):
+            return self._set(args[2], args[3:])
+        if args[:2] == ('link', 'del'):
+            return self._delete(args[2])
+        return _result(1, stderr=f'unsupported: {args}')
+
+    def _add(self, name: str, args: Sequence[str]) -> subprocess.CompletedProcess:
+        if name in self.devices:
+            return _result(2, stderr='RTNETLINK answers: File exists')
+        if args[:2] != ('type', 'vxlan'):
+            return _result(1, stderr=f'unsupported: link add {name} {" ".join(args)}')
+        self.devices[name] = None
+        self.vxlans[name] = list(args[2:])
+        return _result(0)
+
+    def _addresses(self) -> subprocess.CompletedProcess:
+        lines = ''.join(
+            f"2: {device}    {'inet6' if ':' in cidr else 'inet'} {cidr} scope global {device}\n"
+            for device, cidr in self.addresses
+        )
+        return _result(0, stdout=lines)
+
+    def _show(self, args: Sequence[str]) -> subprocess.CompletedProcess:
+        if args[:1] == ('dev',):
+            name = args[1]
+            if name not in self.devices:
+                return _result(1, stderr=f'Device "{name}" does not exist.')
+            return _result(0, stdout=self._line(name))
+        if not args:
+            return _result(0, stdout=''.join(self._line(name) for name in self.devices))
+        return _result(1, stderr=f'unsupported: {args}')
+
+    def _set(self, name: str, args: Sequence[str]) -> subprocess.CompletedProcess:
+        if name not in self.devices:
+            return _result(1, stderr=f'Cannot find device "{name}"')
+        verb = args[0]
+        if verb == 'up':
+            self.up.add(name)
+        elif verb == 'down':
+            self.up.discard(name)
+        elif verb == 'mtu':
+            self.mtus[name] = int(args[1])
+        return _result(0)
+
+    def _delete(self, name: str) -> subprocess.CompletedProcess:
+        if name not in self.devices:
+            return _result(1, stderr=f'Cannot find device "{name}"')
+        del self.devices[name]
+        self.deleted.append(name)
+        return _result(0)
+
+    def _line(self, name: str) -> str:
+        master = self.devices[name]
+        suffix = f' master {master}' if master else ''
+        mtu = self.mtus.get(name, 1500)
+        return f'{len(self.devices)}: {name}: <BROADCAST,MULTICAST> mtu {mtu} qdisc noqueue{suffix} state DOWN\n'
+
+
+def _result(code: int, stdout: str = '', stderr: str = '') -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(args=['ip'], returncode=code, stdout=stdout, stderr=stderr)
+
+
+def _ovs_result(code: int, stdout: str = '', stderr: str = '') -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(args=['ovs-vsctl'], returncode=code, stdout=stdout, stderr=stderr)
+
+
+def _segments(args: Sequence[str]) -> List[List[str]]:
+    """Split an ``ovs-vsctl`` command line at each ``--`` into the commands chained on it."""
+    segments: List[List[str]] = [[]]
+    for arg in args:
+        if arg == '--':
+            segments.append([])
+        else:
+            segments[-1].append(arg)
+    return segments
+
+
+class FakeOvsVsctl:
+    """Stands in for ``ovs-vsctl``: Open vSwitch bridges, and the ports on them.
+
+    A port is a root-namespace device the kernel enslaves to ``ovs-system``, so
+    it shares the devices of the :class:`FakeIp` it is given. A bridge's own
+    interface is a device too, and ``del-br`` takes it and the ports away.
+    Commands chained with ``--`` run in order and stop at the first failure.
+
+    Attributes:
+        kernel: The root namespace's fake ``ip``, whose devices the ports and bridges are.
+        installed: False makes every call fail as a missing ``ovs-vsctl`` does.
+        bridges: The names of the bridges that exist.
+        ports: The bridge each port is on, by the port's name.
+        ofports: Each port's OpenFlow port number, by its name; None while unassigned.
+        flows: Each bridge's flows, as the ``ovs-ofctl add-flow`` specs given, in order.
+        packet_outs: Each ``ovs-ofctl packet-out`` given, as ``(bridge, packet-out spec)``, in order.
+        commands: Each command issued, joined with spaces, without its timeout, in order.
+        options: The columns ``set`` gave each record, by table and record name, as
+            ``(table, name) -> {column: value}``.
+        rstp_status: The ``(role, state)`` a port reports in its ``rstp_status``, by port name;
+            a port not listed reports none, as a port not running RSTP does.
+        bridge_rstp: The ``(bridge ID, root ID)`` a bridge reports in its ``rstp_status``, by
+            bridge name; a bridge not listed reports none.
+    """
+
+    def __init__(self, kernel: FakeIp) -> None:
+        self.kernel = kernel
+        self.options: Dict[Tuple[str, str], Dict[str, str]] = {}
+        self.rstp_status: Dict[str, Tuple[str, str]] = {}
+        self.bridge_rstp: Dict[str, Tuple[str, str]] = {}
+        self.installed = True
+        self.bridges: Set[str] = set()
+        self.ports: Dict[str, str] = {}
+        self.ofports: Dict[str, Optional[int]] = {}
+        self.flows: Dict[str, List[str]] = {}
+        self.packet_outs: List[Tuple[str, str]] = []
+        self.packets: Dict[str, int] = {}
+        self.commands: List[str] = []
+        self._next_ofport = 1
+
+    def members(self, bridge: str) -> List[str]:
+        """Return the ports on a bridge, in the order they were added.
+
+        Args:
+            bridge: The bridge's name.
+
+        Returns:
+            The ports' names.
+        """
+        return [port for port, owner in self.ports.items() if owner == bridge]
+
+    def __call__(self, *args: str) -> subprocess.CompletedProcess:
+        """Answer one ``ovs-vsctl`` command line the way the daemon would.
+
+        Args:
+            *args: The arguments after ``ovs-vsctl``, a leading ``--timeout=N`` included.
+
+        Returns:
+            The result of the last command run.
+
+        Raises:
+            FileNotFoundError: If the fake is not installed.
+        """
+        if not self.installed:
+            raise FileNotFoundError('ovs-vsctl')
+        if args and args[0].startswith('--timeout='):
+            args = args[1:]
+        self.commands.append(' '.join(args))
+        result = _ovs_result(0)
+        for segment in _segments(args):
+            flags = {word for word in segment if word.startswith('--')}
+            words = [word for word in segment if not word.startswith('--')]
+            if not words:
+                continue
+            result = self._command(flags, words)
+            if result.returncode != 0:
+                break
+        return result
+
+    def _command(self, flags: Set[str], words: List[str]) -> subprocess.CompletedProcess:
+        command, params = words[0], words[1:]
+        if command == 'add-br' and len(params) == 1:
+            return self._add_br(params[0], may_exist='--may-exist' in flags)
+        if command == 'set-fail-mode' and len(params) == 2:
+            if params[0] not in self.bridges:
+                return _ovs_result(1, stderr=f'no bridge named {params[0]}')
+            return _ovs_result(0)
+        if command == 'add-port' and len(params) == 2:
+            return self._add_port(params[0], params[1], may_exist='--may-exist' in flags)
+        if command == 'del-port' and len(params) == 2:
+            return self._del_port(params[0], params[1])
+        if command == 'set' and len(params) >= 3:
+            record = self.options.setdefault((params[0], params[1]), {})
+            for assignment in params[2:]:
+                column, _, value = assignment.partition('=')
+                record[column] = value
+            return _ovs_result(0)
+        if command == 'remove' and len(params) == 4:
+            self.options.get((params[0], params[1]), {}).pop(f'{params[2]}:{params[3]}', None)
+            return _ovs_result(0)
+        if command == 'get' and len(params) == 4 and params[0] == 'Port' \
+                and params[2:] == ['rstp_status:rstp_port_role', 'rstp_status:rstp_port_state']:
+            if params[1] not in self.rstp_status:
+                return _ovs_result(1, stderr=f'no key "rstp_port_role" in Port record "{params[1]}"')
+            role, state = self.rstp_status[params[1]]
+            return _ovs_result(0, stdout=f'"{role}"\n"{state}"\n')
+        if command == 'get' and len(params) == 4 and params[0] == 'Bridge' \
+                and params[2:] == ['rstp_status:rstp_bridge_id', 'rstp_status:rstp_root_id']:
+            if params[1] not in self.bridge_rstp:
+                return _ovs_result(1, stderr=f'no key "rstp_bridge_id" in Bridge record "{params[1]}"')
+            bridge_id, root_id = self.bridge_rstp[params[1]]
+            return _ovs_result(0, stdout=f'"{bridge_id}"\n"{root_id}"\n')
+        if command == 'port-to-br' and len(params) == 1:
+            owner = self.ports.get(params[0])
+            if owner is None:
+                return _ovs_result(1, stderr=f'no port named {params[0]}')
+            return _ovs_result(0, stdout=f'{owner}\n')
+        if command == 'list-br' and not params:
+            return _ovs_result(0, stdout=''.join(f'{name}\n' for name in sorted(self.bridges)))
+        if command == 'list-ports' and len(params) == 1:
+            if params[0] not in self.bridges:
+                return _ovs_result(1, stderr=f'no bridge named {params[0]}')
+            return _ovs_result(0, stdout=''.join(f'{port}\n' for port in self.members(params[0])))
+        if command == 'br-exists' and len(params) == 1:
+            return _ovs_result(0 if params[0] in self.bridges else 2)
+        if command == 'del-br' and len(params) == 1:
+            return self._del_br(params[0], if_exists='--if-exists' in flags)
+        if command == 'get' and len(params) == 3 and params[0] == 'Interface' and params[2] == 'ofport':
+            if params[1] not in self.ofports:
+                return _ovs_result(1, stderr=f'no row "{params[1]}" in table Interface')
+            ofport = self.ofports[params[1]]
+            return _ovs_result(0, stdout='[]\n' if ofport is None else f'{ofport}\n')
+        return _ovs_result(1, stderr=f'unsupported: {" ".join(words)}')
+
+    def ofctl(self, *args: str) -> subprocess.CompletedProcess:
+        """Answer one ``ovs-ofctl`` command the way the bridge would, for the flows it is asked to add or delete.
+
+        Only ``add-flow``, ``del-flows`` and ``dump-flows`` with a cookie match, and ``packet-out``, are understood.
+        A cookie match ``cookie=0x<hex>/-1`` deletes the flows carrying that cookie.
+
+        Args:
+            *args: The arguments after ``ovs-ofctl``.
+
+        Returns:
+            The command's result.
+
+        Raises:
+            FileNotFoundError: If the fake is not installed.
+        """
+        if not self.installed:
+            raise FileNotFoundError('ovs-ofctl')
+        if len(args) == 3 and args[0] == 'add-flow':
+            bridge, spec = args[1], args[2]
+            if bridge not in self.bridges:
+                return _ovs_result(1, stderr=f'{bridge}: bridge not found')
+            self.flows.setdefault(bridge, []).append(spec)
+            return _ovs_result(0)
+        if len(args) == 3 and args[0] == 'del-flows' and args[2].startswith('cookie=') and args[2].endswith('/-1'):
+            bridge = args[1]
+            if bridge not in self.bridges:
+                return _ovs_result(1, stderr=f'{bridge}: bridge not found')
+            cookie = int(args[2][len('cookie='):-len('/-1')], 16)
+            kept = [spec for spec in self.flows.get(bridge, [])
+                    if not spec.startswith('cookie=') or int(spec.split(',', 1)[0][len('cookie='):], 16) != cookie]
+            for spec in set(self.flows.get(bridge, [])) - set(kept):
+                self.packets.pop(spec, None)
+            self.flows[bridge] = kept
+            return _ovs_result(0)
+        if len(args) == 3 and args[0] == 'packet-out':
+            bridge, spec = args[1], args[2]
+            if bridge not in self.bridges:
+                return _ovs_result(1, stderr=f'{bridge}: bridge not found')
+            self.packet_outs.append((bridge, spec))
+            return _ovs_result(0)
+        if len(args) == 3 and args[0] == 'dump-flows' and args[2].startswith('cookie=') and args[2].endswith('/-1'):
+            bridge = args[1]
+            if bridge not in self.bridges:
+                return _ovs_result(1, stderr=f'{bridge}: bridge not found')
+            cookie = int(args[2][len('cookie='):-len('/-1')], 16)
+            lines = ['NXST_FLOW reply (xid=0x4):']
+            for spec in self.flows.get(bridge, []):
+                if not spec.startswith('cookie=') or int(spec.split(',', 1)[0][len('cookie='):], 16) != cookie:
+                    continue
+                body = spec.split(',', 1)[1].replace(',actions=', ' actions=')
+                lines.append(f' cookie=0x{cookie:x}, duration=1.000s, table=0, '
+                             f'n_packets={self.packets.get(spec, 0)}, n_bytes=0, {body}')
+            return _ovs_result(0, stdout=''.join(f'{line}\n' for line in lines))
+        return _ovs_result(1, stderr=f'unsupported: ovs-ofctl {" ".join(args)}')
+
+    def packets_on(self, bridge: str, address: str, packets: int) -> None:
+        """Set how many packets each of a bridge's flows that matches one address has matched.
+
+        A flow matches an address when its spec carries that address as its
+        last match field, as the Cross-connect's counting flows do.
+
+        Args:
+            bridge: The bridge's name.
+            address: The address, in the form the flows were given it.
+            packets: The packet count each such flow reports.
+        """
+        for spec in self.flows.get(bridge, []):
+            if f'={address},actions=' in spec:
+                self.packets[spec] = packets
+
+    def _add_br(self, bridge: str, may_exist: bool) -> subprocess.CompletedProcess:
+        if bridge in self.bridges:
+            if may_exist:
+                return _ovs_result(0)
+            return _ovs_result(1, stderr=f'bridge {bridge} already exists')
+        if bridge in self.kernel.devices:
+            return _ovs_result(1, stderr=f'{bridge} already exists as a device')
+        self.bridges.add(bridge)
+        self.kernel.devices[bridge] = None
+        return _ovs_result(0)
+
+    def _add_port(self, bridge: str, port: str, may_exist: bool) -> subprocess.CompletedProcess:
+        if bridge not in self.bridges:
+            return _ovs_result(1, stderr=f'no bridge named {bridge}')
+        if port in self.ports:
+            if may_exist and self.ports[port] == bridge:
+                return _ovs_result(0)
+            return _ovs_result(1, stderr=f'port {port} already exists')
+        if port not in self.kernel.devices:
+            return _ovs_result(1, stderr=f'could not open network device {port} (No such device)')
+        self.ports[port] = bridge
+        self.ofports[port] = self._next_ofport
+        self._next_ofport += 1
+        self.kernel.devices[port] = 'ovs-system'
+        return _ovs_result(0)
+
+    def _del_port(self, bridge: str, port: str) -> subprocess.CompletedProcess:
+        if self.ports.get(port) != bridge:
+            return _ovs_result(1, stderr=f'no port named {port}')
+        del self.ports[port]
+        self.ofports.pop(port, None)
+        if port in self.kernel.devices:
+            self.kernel.devices[port] = None
+        return _ovs_result(0)
+
+    def _del_br(self, bridge: str, if_exists: bool) -> subprocess.CompletedProcess:
+        if bridge not in self.bridges:
+            if if_exists:
+                return _ovs_result(0)
+            return _ovs_result(1, stderr=f'no bridge named {bridge}')
+        for port in self.members(bridge):
+            self._del_port(bridge, port)
+        self.bridges.discard(bridge)
+        self.flows.pop(bridge, None)
+        self.kernel.devices.pop(bridge, None)
+        return _ovs_result(0)
+
+
+class FakeFirewall:
+    """Stands in for ``nft``, ``iptables`` and ``ip6tables``: nftables tables, and the rules on each INPUT chain.
+
+    ``nft -f -`` loads a table from its script, appending to a table of that
+    name already on the host as nft does, so a second load duplicates its
+    rules. ``nft delete table`` removes a table by name, and ``nft list
+    chains`` prints a header for every table. The iptables tools add, delete
+    and list INPUT rules by their arguments, as ``-S`` prints them. They also
+    make, fill, flush and delete user chains, as ``-N``, ``-A``, ``-F``, ``-X``
+    and ``-S CHAIN`` do; a chain that an INPUT rule jumps to cannot be deleted.
+    ``-L CHAIN -v -n -x`` lists a user chain with each rule's packet count, as
+    the kernel keeps it: a rule made fresh starts at zero. :meth:`receive`
+    delivers a datagram to a user chain the way the sender filter judges it.
+
+    Attributes:
+        tables: Each nftables table's script, by its family and name.
+        rules: Each iptables tool's INPUT rules, in order, as argument lists
+            after the chain name.
+        chains: Each iptables tool's user chains, by name, each a list of its
+            rules in order, as argument lists after the chain name, each rule
+            carrying the packets it has matched.
+        commands: Each command issued, joined with spaces, in order.
+        crash_on: A command's text that makes it crash, as nft does on some
+            hosts: any command whose text contains it fails with a signal's
+            return code and no output. None crashes nothing.
+    """
+
+    def __init__(self) -> None:
+        self.tables: Dict[Tuple[str, str], str] = {}
+        self.rules: Dict[str, List[List[str]]] = {'iptables': [], 'ip6tables': []}
+        self.chains: Dict[str, Dict[str, List[_ChainRule]]] = {'iptables': {}, 'ip6tables': {}}
+        self.commands: List[str] = []
+        self.crash_on: Optional[str] = None
+
+    def __call__(self, argv: Sequence[str], stdin: Optional[str] = None) -> subprocess.CompletedProcess:
+        """Answer one firewall command the way the tool would.
+
+        Args:
+            argv: The command and its arguments.
+            stdin: The text given on standard input, if any.
+
+        Returns:
+            The command's result.
+        """
+        self.commands.append(' '.join(argv))
+        if self.crash_on is not None and self.crash_on in ' '.join(argv):
+            return _result(-11)
+        if argv[0] == 'nft':
+            return self._nft(list(argv[1:]), stdin)
+        return self._iptables(argv[0], list(argv[1:]))
+
+    def _nft(self, args: List[str], stdin: Optional[str]) -> subprocess.CompletedProcess:
+        if args == ['list', 'chains']:
+            listing = ''.join(f'table {family} {name} {{\n}}\n' for family, name in sorted(self.tables))
+            return _result(0, stdout=listing)
+        if args[:2] == ['delete', 'table'] and len(args) == 4:
+            key = (args[2], args[3])
+            if key not in self.tables:
+                return _result(1, stderr='Error: No such file or directory')
+            del self.tables[key]
+            return _result(0)
+        if args == ['-f', '-'] and stdin is not None:
+            header = stdin.splitlines()[0].split()
+            key = (header[1], header[2])
+            self.tables[key] = self.tables[key] + stdin if key in self.tables else stdin
+            return _result(0)
+        return _result(1, stderr=f'unsupported: nft {" ".join(args)}')
+
+    def _iptables(self, command: str, args: List[str]) -> subprocess.CompletedProcess:
+        rules = self.rules[command]
+        if args == ['-S', 'INPUT']:
+            return _result(0, stdout=''.join(f'-A INPUT {shlex.join(rule)}\n' for rule in rules))
+        if args[:2] == ['-I', 'INPUT']:
+            rules.insert(0, args[2:])
+            return _result(0)
+        if args[:2] == ['-D', 'INPUT']:
+            if args[2:] not in rules:
+                return _result(1, stderr='iptables: Bad rule (does a matching rule exist in that chain?).')
+            rules.remove(args[2:])
+            return _result(0)
+        return self._user_chain(command, args)
+
+    def _user_chain(self, command: str, args: List[str]) -> subprocess.CompletedProcess:
+        """Answer one command on a user chain, the way iptables does: make, list, fill, flush or delete it.
+
+        Args:
+            command: ``iptables`` or ``ip6tables``.
+            args: The command's arguments.
+
+        Returns:
+            The command's result.
+        """
+        chains = self.chains[command]
+        if args[:1] == ['-N'] and len(args) == 2:
+            if args[1] in chains:
+                return _result(1, stderr=f'{command}: Chain already exists.')
+            chains[args[1]] = []
+            return _result(0)
+        if args[:1] == ['-S'] and len(args) == 2:
+            if args[1] not in chains:
+                return _result(1, stderr=f'{command}: No chain/target/match by that name.')
+            body = ''.join(f'-A {args[1]} {shlex.join(rule)}\n' for rule in chains[args[1]])
+            return _result(0, stdout=f'-N {args[1]}\n{body}')
+        if args[:1] == ['-L'] and len(args) == 5 and args[2:] == ['-v', '-n', '-x'] and args[1] in chains:
+            return _result(0, stdout=_listing(args[1], chains[args[1]]))
+        if args[:1] == ['-A'] and len(args) >= 2 and args[1] in chains:
+            chains[args[1]].append(_ChainRule(args[2:]))
+            return _result(0)
+        if args[:1] == ['-F'] and len(args) == 2 and args[1] in chains:
+            chains[args[1]].clear()
+            return _result(0)
+        if args[:1] == ['-X'] and len(args) == 2 and args[1] in chains:
+            name = args[1]
+            if any(rule[-2:] == ['-j', name] for rule in self.rules[command]):
+                return _result(1, stderr=f'{command}: Too many links.')
+            if chains[name]:
+                return _result(1, stderr=f'{command}: Directory not empty.')
+            del chains[name]
+            return _result(0)
+        return _result(1, stderr=f'unsupported: {command} {" ".join(args)}')
+
+    def receive(self, chain: str, far_end: str, port: int) -> bool:
+        """Deliver one UDP datagram to a port from a far end, as the chain judges it, and count it on the rule that takes it.
+
+        The datagram meets the chain's rules in order and is counted on the
+        first one whose source and port it matches. An ACCEPT rule for the far
+        end passes it; a DROP for the port, or no matching rule, refuses it.
+
+        Args:
+            chain: The user chain that holds the sender filter.
+            far_end: The sending address; its family picks the firewall tool.
+            port: The UDP port the datagram is sent to.
+
+        Returns:
+            True when the datagram is accepted, False when it is dropped or no rule takes it.
+        """
+        command = 'ip6tables' if ':' in far_end else 'iptables'
+        for rule in self.chains[command].get(chain, []):
+            options = dict(zip(rule[0::2], rule[1::2]))
+            if options.get('--dport') != str(port):
+                continue
+            if options.get('-s', far_end) != far_end:
+                continue
+            rule.packets += 1
+            return options.get('-j') == 'ACCEPT'
+        return False
+
+
+def _listing(chain: str, rules: List['_ChainRule']) -> str:
+    """Print a user chain as ``iptables -L CHAIN -v -n -x`` does, with each rule's packet count and its comment.
+
+    Args:
+        chain: The chain's name.
+        rules: The chain's rules, in order.
+
+    Returns:
+        The listing's text.
+    """
+    lines = [f'Chain {chain} (1 references)',
+             '    pkts      bytes target     prot opt in     out     source               destination']
+    for rule in rules:
+        options = dict(zip(rule[0::2], rule[1::2]))
+        comment = f" /* {options['--comment']} */" if '--comment' in options else ''
+        lines.append(
+            f"{rule.packets:>8} {0:>10} {options.get('-j', ''):<10} udp  --  any    any    "
+            f"{options.get('-s', '0.0.0.0/0'):<20} 0.0.0.0/0            udp dpt:{options.get('--dport', '')}"
+            f"{comment}"
+        )
+    return '\n'.join(lines) + '\n'
+
+
+class _ChainRule(list):
+    """A rule of a user chain: its arguments after the chain's name, and the packets it has matched so far."""
+
+    def __init__(self, arguments: Sequence[str]) -> None:
+        super().__init__(arguments)
+        self.packets = 0
+
+
+class FakeEthtool:
+    """Stands in for ``ethtool``: records each change attempted on a device, and whether the device was up at the time.
+
+    A device the fake ``ip`` does not hold is refused, as the kernel refuses it.
+
+    Attributes:
+        attempts: Each command's words after ``ethtool``, with whether its device was up when it ran, in order.
+        refuse: True to refuse every command, as a device whose features cannot be changed does.
+    """
+
+    def __init__(self) -> None:
+        self.attempts: List[Tuple[Tuple[str, ...], bool]] = []
+        self.refuse = False
+
+    def run(self, args: Sequence[str], kernel: FakeIp) -> subprocess.CompletedProcess:
+        """Answer one ``ethtool`` command the way the kernel would.
+
+        Args:
+            args: The command's words after ``ethtool``.
+            kernel: The fake ``ip``, which holds the devices and which of them are up.
+
+        Returns:
+            The command's result.
+        """
+        device = args[1] if len(args) > 1 else ''
+        self.attempts.append((tuple(args), device in kernel.up))
+        if device not in kernel.devices:
+            return subprocess.CompletedProcess(
+                args=['ethtool', *args], returncode=1, stdout='',
+                stderr='Cannot get device settings: No such device',
+            )
+        if self.refuse:
+            return subprocess.CompletedProcess(
+                args=['ethtool', *args], returncode=1, stdout='',
+                stderr='Could not change any device features',
+            )
+        return subprocess.CompletedProcess(args=['ethtool', *args], returncode=0, stdout='', stderr='')
+
+
+def fake_root_namespace(
+    test: unittest.TestCase, firewall: Optional[FakeFirewall] = None,
+    ethtool: Optional[FakeEthtool] = None,
+) -> Tuple[FakeIp, FakeOvsVsctl]:
+    """Fake the Host machine's root namespace for one test, and register the undo.
+
+    ``ip`` and ``ovs-vsctl`` calls made through ``subprocess.run`` are answered
+    by the fakes, which share one device table, and the Open vSwitch probe
+    passes. ``kernel.fail_next`` makes the next matching command, of any tool,
+    fail. ``nft``, ``iptables`` and ``ip6tables`` are answered by a
+    :class:`FakeFirewall`, so no test changes the real firewall, and ``ethtool``
+    by a :class:`FakeEthtool`, so no test changes a real device's features. Any
+    other command runs for real.
+
+    Args:
+        test: The test case; its cleanups undo the patches.
+        firewall: The firewall fake to answer with; a new one when None.
+        ethtool: The ethtool fake to answer with; a new one when None.
+
+    Returns:
+        The fake ``ip`` and the fake ``ovs-vsctl``.
+    """
+    kernel = FakeIp()
+    ovs = FakeOvsVsctl(kernel)
+    tools = firewall if firewall is not None else FakeFirewall()
+    offload = ethtool if ethtool is not None else FakeEthtool()
+    real_run = subprocess.run
+
+    def run(argv: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        failure = kernel.take_failure(list(argv))
+        if isinstance(failure, BaseException):
+            raise failure
+        if failure is not None:
+            return failure
+        if argv and argv[0] == 'ip':
+            return kernel(*argv[1:])
+        if argv and argv[0] == 'ovs-vsctl':
+            return ovs(*argv[1:])
+        if argv and argv[0] == 'ovs-ofctl':
+            return ovs.ofctl(*argv[1:])
+        if argv and argv[0] == 'tc':
+            ovs.commands.append(' '.join(argv))
+            return subprocess.CompletedProcess(list(argv), 0, '', '')
+        if argv and argv[0] in ('nft', 'iptables', 'ip6tables'):
+            return tools(argv, kwargs.get('input'))
+        if argv and argv[0] == 'ethtool':
+            return offload.run(argv[1:], kernel)
+        return real_run(argv, **kwargs)
+
+    for patcher in (
+        patch.object(subprocess, 'run', side_effect=run),
+        patch('mniplab.kernel.ensure_ovs_available'),
+    ):
+        patcher.start()
+        test.addCleanup(patcher.stop)
+    return kernel, ovs
 
 
 class FakeNode(SubinterfaceMixin):
@@ -712,6 +1437,30 @@ class FakeTerminalCloserMixin:
         self.addCleanup(auth.set_terminal_counter, None)  # type: ignore[attr-defined]
 
 
+def use_fresh_cross_connects(test: unittest.TestCase, **options: Any) -> None:
+    """Give the registry a new Cross-connect service for one test, so no state from an earlier test is in it.
+
+    The new service is built as the registry builds its own, and the registry's
+    is put back when the test ends.
+
+    Args:
+        test: The test case; the registry's service is restored by its cleanup.
+        **options: Constructor arguments of the service, such as ``clock`` or ``keepalive_interval``.
+    """
+    from mniplab.webserver import registry
+    from mniplab.webserver.cross_connect import CrossConnectService
+
+    fresh = CrossConnectService(
+        registry.lab_service, registry._run,
+        lambda: [g["name"] for g in registry.groups.list_groups()],
+        publish=lambda key: registry.broadcast_topology_update(key),
+        **options,
+    )
+    replacement = patch.object(registry, "cross_connects", fresh)
+    replacement.start()
+    test.addCleanup(replacement.stop)
+
+
 def fresh_registry_locks() -> list[Any]:
     """Return patchers giving the registry's long-lived services new locks.
 
@@ -1294,3 +2043,245 @@ async def longest_stall(until: Callable[[], bool], limit: float) -> float:
         worst = max(worst, now - last)
         last = now
     return worst
+
+
+async def join_cross_connect(
+    service: Any, name: str, key: str, node: str, interface: str,
+    confirm: bool = False, seen_duplicates: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Connect one External Interface to a Cross-connect, creating it if absent, as the page does.
+
+    Args:
+        service: The :class:`~mniplab.webserver.cross_connect.CrossConnectService`.
+        name: The Cross-connect's name.
+        key: The Lab the External Interface belongs to.
+        node: The Node it is on.
+        interface: Its name.
+        confirm: Whether the Instructor confirmed the duplicates.
+        seen_duplicates: The duplicates the page's preview showed.
+
+    Returns:
+        The Cross-connect, as :meth:`create` and :meth:`add` return it.
+    """
+    from mniplab.webserver.cross_connect import Member
+
+    members = [Member(key, node, interface)]
+    if name in service.members:
+        return cast(Dict[str, Any], await service.add(name, members, confirm, seen_duplicates))
+    return cast(Dict[str, Any], await service.create(name, members, confirm, seen_duplicates))
+
+
+class FakeCrossConnectHost:
+    """An in-memory stand-in for the Host machine's Cross-connect plumbing, recording what the service asked of it.
+
+    Give it to :class:`~mniplab.webserver.cross_connect.CrossConnectService` as
+    ``host``. Writes are recorded and reads answer from the knobs, so a service
+    test needs no patch of the ``crossconnect`` package.
+
+    Attributes:
+        made: The Uplinks made, as ``(name, far end)``.
+        others: The far end and port of the other Uplinks each Uplink was made alongside, in the order they were made.
+        removed: The Cross-connects whose Uplink was taken down, in order.
+        synced: The Uplinks each rebuild of the sender filter was given, in order.
+        downs: Each ``(device, up)`` an Uplink device's link was set to, in order.
+        hub_calls: Each ``(name, hub)`` the bridge's RSTP priority was set with, in order.
+        rstp_roots: What each Cross-connect's bridge reads as its RSTP root, as
+            ``(root priority, own bridge is root)``; a name not here reads None.
+        root_ports: The Uplink devices RSTP reports as their bridge's root port.
+        blocked: The Uplink devices RSTP is blocking.
+        frames: Each Uplink device's received frames, by device name.
+        keepalives: The keepalives each Cross-connect's flow has counted, by its name.
+        keepalive_reads: The thread each read of a keepalive flow ran on, in order.
+        keepalive_counters: The ``(name, vni)`` of each keepalive counting flow installed.
+        address_counters: The ``(name, vni, addresses)`` of each counting flow installed.
+        address_hits: Each Uplink's matched packets per address, by VNI.
+        filters: Each DHCP and RA filter installed, as ``(name, ports, blocked)``.
+        ports: Answers a Cross-connect's name with the member ports on its bridge.
+        ring_flows: The ``(name, devices)`` of each ring probe flow set installed.
+        ring_returns: What each Cross-connect's returned probes read as: a count,
+            None, or a list read in turn with its last item kept; a name not here reads 0.
+        sent: The Cross-connect of each keepalive frame sent.
+        datagrams: Each equipment keepalive datagram sent, as ``(far end, port)``.
+        probes: Each address probe sent, as ``(name, addresses)``.
+        ring_probes: Each ring probe sent, as ``(name, device)``.
+        mac: The probe MAC the host picks.
+    """
+
+    def __init__(self) -> None:
+        self.made: List[Tuple[str, str]] = []
+        self.others: List[List[FarEnd]] = []
+        self.removed: List[str] = []
+        self.synced: List[List[FarEnd]] = []
+        self.downs: List[Tuple[str, bool]] = []
+        self.hub_calls: List[Tuple[str, bool]] = []
+        self.rstp_roots: Dict[str, Tuple[int, bool]] = {}
+        self.root_ports: Set[str] = set()
+        self.blocked: Set[str] = set()
+        self.frames: Dict[str, int] = {}
+        self.keepalives: Dict[str, int] = {}
+        self.keepalive_reads: List[threading.Thread] = []
+        self.keepalive_counters: List[Tuple[str, int]] = []
+        self.address_counters: List[Tuple[str, int, List[str]]] = []
+        self.address_hits: Dict[int, Dict[str, int]] = {}
+        self.filters: List[Tuple[str, Tuple[str, ...], Tuple[str, ...]]] = []
+        self.ports: Callable[[str], List[str]] = lambda name: []
+        self.ring_flows: List[Tuple[str, List[str]]] = []
+        self.ring_returns: Dict[str, Any] = {}
+        self.sent: List[str] = []
+        self.datagrams: List[Tuple[str, int]] = []
+        self.probes: List[Tuple[str, List[str]]] = []
+        self.ring_probes: List[Tuple[str, str]] = []
+        self.mac: bytes = bytes.fromhex("024d4c010203")
+
+    def add_uplink(self, name: str, vni: int, far_end: FarEnd, mtu: int, configured: Optional[str],
+                   others: Sequence[FarEnd] = (), equipment: bool = False, rstp: bool = True) -> None:
+        """Record one Uplink made, and the other Uplinks it was made alongside."""
+        self.made.append((name, far_end.address))
+        self.others.append(list(others))
+
+    def remove_uplink(self, name: str, vni: int) -> None:
+        """Record an Uplink taken down."""
+        self.removed.append(name)
+
+    def set_link_up(self, device: str, up: bool) -> None:
+        """Record an Uplink device's link state."""
+        self.downs.append((device, up))
+
+    def rx_packets(self, device: str) -> int:
+        """Read a device's received frames from ``frames``."""
+        return self.frames.get(device, 0)
+
+    def member_ports(self, name: str) -> List[str]:
+        """Read a bridge's member ports from ``ports``."""
+        return self.ports(name)
+
+    def set_hub_priority(self, name: str, hub: bool) -> None:
+        """Record a bridge's RSTP priority."""
+        self.hub_calls.append((name, hub))
+
+    def rstp_root(self, name: str) -> Optional[Tuple[int, bool]]:
+        """Read a bridge's RSTP root from ``rstp_roots``."""
+        return self.rstp_roots.get(name)
+
+    def uplink_is_root_port(self, device: str) -> bool:
+        """Read whether a device is a root port from ``root_ports``."""
+        return device in self.root_ports
+
+    def uplink_blocked(self, device: str) -> bool:
+        """Read whether a device is blocked from ``blocked``."""
+        return device in self.blocked
+
+    def sync_sender_filter(self, uplinks: Sequence[FarEnd]) -> None:
+        """Record a rebuild of the sender filter."""
+        self.synced.append(list(uplinks))
+
+    def install_dhcp_ra_filter(self, name: str, ports: List[str], blocked: List[str]) -> None:
+        """Record a DHCP and RA filter installed."""
+        self.filters.append((name, tuple(ports), tuple(blocked)))
+
+    def install_address_counters(self, name: str, vni: int, addresses: Sequence[str]) -> None:
+        """Record the counting flows installed."""
+        self.address_counters.append((name, vni, list(addresses)))
+
+    def address_counts(self, name: str, vni: int) -> Dict[str, int]:
+        """Read an Uplink's matched packets from ``address_hits``."""
+        return dict(self.address_hits.get(vni, {}))
+
+    def install_keepalive_counter(self, name: str, vni: int) -> None:
+        """Record a keepalive counting flow installed."""
+        self.keepalive_counters.append((name, vni))
+
+    def keepalive_count(self, name: str, vni: int) -> int:
+        """Read a Cross-connect's counted keepalives from ``keepalives``, recording the thread."""
+        self.keepalive_reads.append(threading.current_thread())
+        return self.keepalives.get(name, 0)
+
+    def install_ring_probe_flows(self, name: str, devices: Sequence[str], source_mac: bytes) -> None:
+        """Record a ring probe flow set installed."""
+        self.ring_flows.append((name, list(devices)))
+
+    def ring_return_count(self, name: str, skip: Sequence[str] = ()) -> Optional[int]:
+        """Read a count of returned probes from ``ring_returns``; a list is read in turn and its last item stays."""
+        value = self.ring_returns.get(name, 0)
+        if isinstance(value, list):
+            return cast(Optional[int], value.pop(0) if len(value) > 1 else value[0])
+        return cast(Optional[int], value)
+
+    def send_keepalive(self, name: str, vni: int) -> None:
+        """Record a keepalive frame sent."""
+        self.sent.append(name)
+
+    def send_keepalive_datagram(self, far_end: FarEnd) -> None:
+        """Record a keepalive datagram sent."""
+        self.datagrams.append((far_end.address, far_end.port))
+
+    def send_address_probes(self, name: str, vni: int, addresses: Sequence[str]) -> None:
+        """Record the address probes sent."""
+        self.probes.append((name, list(addresses)))
+
+    def send_ring_probe(self, name: str, device: str, source_mac: bytes) -> None:
+        """Record a ring probe sent."""
+        self.ring_probes.append((name, device))
+
+    def ring_probe_mac(self) -> bytes:
+        """Return the probe MAC in ``mac``."""
+        return self.mac
+
+
+class FakeRawFrames:
+    """Stands in for what the frame senders read and write on the host: a device's MAC and a raw socket.
+
+    Attributes:
+        macs: Each device's MAC address, by device name.
+        default: The MAC of a device not in ``macs``; None for a device the host does not show,
+            which the sender reports as a :class:`LinkError`.
+        sockets: The factory that stands for ``socket.socket``; each socket it makes is
+            ``sockets.return_value.__enter__.return_value``.
+    """
+
+    def __init__(self, macs: Dict[str, bytes], default: Optional[bytes]) -> None:
+        self.macs = macs
+        self.default = default
+        self.sockets = MagicMock()
+
+    @property
+    def socket(self) -> MagicMock:
+        """The socket the sender wrote to."""
+        return cast(MagicMock, self.sockets.return_value.__enter__.return_value)
+
+    def device_mac(self, device: str) -> bytes:
+        """Answer a device's MAC address, or refuse a device the host does not show."""
+        if device in self.macs:
+            return self.macs[device]
+        if self.default is None:
+            raise LinkError(f'no such device {device}')
+        return self.default
+
+
+def fake_raw_frames(
+    test: unittest.TestCase, macs: Optional[Dict[str, bytes]] = None, default: Optional[bytes] = None,
+) -> FakeRawFrames:
+    """Fake the device MACs and the raw sockets the Cross-connect frame senders use, for one test.
+
+    Only the frame senders see the fake: no other code's sockets are touched.
+
+    Args:
+        test: The test case; its cleanups undo the patches.
+        macs: The MAC of each device the host shows, by name.
+        default: The MAC of any other device; None to refuse a device not in ``macs``.
+
+    Returns:
+        The fake, to read what was sent and to change the devices.
+    """
+    fake = FakeRawFrames(dict(macs or {}), default)
+    stub = SimpleNamespace(
+        AF_PACKET=socket.AF_PACKET, SOCK_RAW=socket.SOCK_RAW, AF_INET=socket.AF_INET,
+        AF_INET6=socket.AF_INET6, SOCK_DGRAM=socket.SOCK_DGRAM, socket=fake.sockets,
+    )
+    for patcher in (
+        patch('mniplab.crossconnect.frames.device_mac', side_effect=fake.device_mac),
+        patch('mniplab.crossconnect.frames.socket', stub),
+    ):
+        patcher.start()
+        test.addCleanup(patcher.stop)
+    return fake

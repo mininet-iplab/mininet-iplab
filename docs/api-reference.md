@@ -399,6 +399,52 @@ net.addLink(r1, r2,
 
 ---
 
+### Method: `addExternalInterface`
+
+Declare an **External Interface**: an Interface on a Router, Host or Speaker
+that ends outside the Lab rather than at another Node. It is one end of a veth
+pair whose other end lives in the Host machine's network, and it stays down
+until the Instructor connects that end to a Cross-connect in the Web UI, so the Lab runs whether or not it is connected. Its Interface is named `<node>-eth<port>`
+like any other. The Lab never names the Cross-connect it meets. See
+[Connecting Labs to a Cross-connect](web-ui.md#connecting-labs-to-a-cross-connect).
+
+```python
+def addExternalInterface(
+    node: Any,
+    params: Optional[Dict[str, Any]] = None,
+    dad_mode: Optional[str] = None,
+) -> Intf
+```
+
+**Parameters**:
+- `node` (Node or str): The Router, Host or Speaker, or its name
+- `params` (Dict, optional): The Interface's addresses, declared as one Link end declares them
+  - `'ip'`: IPv4 address with CIDR (e.g., `'100.64.0.1/29'`)
+  - `'ip6'`: IPv6 address with CIDR, configured via `IPv6Intf`
+  - `'dhcp4'`, `'dhcp6'`: DHCP client flags, checked as a Link end's are
+  - Any other key is refused
+- `dad_mode` (str, optional): IPv6 DAD mode for the address (`'fast'` or `'strict'`)
+
+**Returns**: The Node's Interface
+
+**Refused with `LinkError`**: a Switch, the Internet Gateway or a Container
+Host as the Node; a key other than those above in `params`; an address written
+under the other family's key; a static address beside a same-family DHCP client
+flag; or a veth pair the Host machine cannot create.
+
+**Shipped examples**: the Transit ISP Lab declares its border Router's External
+Interface this way:
+
+```python
+isp1 = net.addRouter('isp1', proto='BGP', frr_dir='./frr-config/transit-isp-lab/%(name)s')
+net.addExternalInterface(isp1, params={'ip': '100.64.0.1/29', 'ip6': '2001:db8:ffff::1/64'})
+```
+
+An External Interface is declared in Python only; a Canvas definition cannot
+declare one yet.
+
+---
+
 ### Method: `addSwitch`
 
 Add a switch. **Override** of Mininet's method.
@@ -973,8 +1019,91 @@ no such Lab existed.
 - `GET /api/admin/assignments` and `PUT /api/admin/assignments/{group}`
   (Instructor) read and set a Group's Assignment, saved to `assignments.json`
   beside `.env`; a running Lab is never touched.
+- `POST /api/admin/cross-connects/preview` (Instructor; Multi-Lab Mode only) answers the
+  members a connect would give a Cross-connect and the `duplicates` it would make, and
+  changes nothing. The shapes are in [web-ui.md](web-ui.md#cross-connects).
+- `POST /api/admin/cross-connects/{name}/uplinks` (Instructor; Multi-Lab Mode
+  only) gives a Cross-connect a VXLAN Uplink; a Cross-connect may hold several. The body is
+  `{"kind": "server" | "equipment", "far_end": "192.0.2.2", "vni": 4242,
+  "port": 4789, "mtu": null, "pass_dhcp_ra": false}`. `port` defaults to 4789;
+  `mtu` defaults to 1450 over an IPv4 far end and 1430 over IPv6, and may be
+  from 1280 up to that default. `pass_dhcp_ra` applies to `equipment` only. It
+  answers `{"name", "uplink"}`, where `uplink` carries `kind`, `far_end`, `vni`,
+  `port`, `mtu`, `far_end_state`, `last_heard_seconds`, `far_end_window_seconds`,
+  `disabled`, `disabled_reason` (`"ring found"` when the server Disabled it for a
+  ring, else `null`), `pass_dhcp_ra` and, for `equipment`, `snippets`
+  (`null` for a `server` Uplink). It is refused with 400 for a value out of
+  range, a second Uplink to a far end the Cross-connect already reaches, a VNI already used by another
+  Uplink on this server, the flag on a `server` Uplink, or a
+  host, member or filter that refused it; 404 for an unknown Cross-connect.
+  Its keepalive, sent every 15 seconds, depends on `kind`: a `server` Uplink
+  sends an Ethernet frame through the tunnel, which the far server counts and
+  drops; an `equipment` Uplink sends a one-byte UDP datagram to the far end's
+  port, and no frame reaches the device.
+- `DELETE /api/admin/cross-connects/{name}/uplinks/{vni}` (Instructor) cuts the far
+  end off, and every member's MTU becomes the smallest MTU of the Uplinks left, or 1500
+  with none. It answers
+  `{"name", "uplink": null}`; 404 when the Cross-connect has no Uplink with that VNI, and 400
+  when the host would not let go of it, in which case nothing is removed.
+- `PUT /api/admin/cross-connects/{name}/uplinks/{vni}/pass-dhcp-ra` (Instructor) with
+  `{"pass_dhcp_ra": true}` sets the DHCP and RA flag on an `equipment` Uplink,
+  and answers as the add route does. A `server` Uplink is refused with 400,
+  since it carries every message; a Cross-connect with no Uplink of that VNI is 404.
+- `POST /api/admin/cross-connects/{name}/disconnect` (Instructor) takes
+  `{"key", "node", "interface"}` and disconnects that External Interface from the
+  Cross-connect `{name}` it is drawn on. It answers
+  `{"key", "node", "interface", "connected": false}`, and 404 when the Lab is not
+  running or the External Interface is on another Cross-connect. An External
+  Interface on no Cross-connect also answers 200 with `connected: false`, since
+  leaving when none changes nothing. The former `/leave` route is gone.
+- `PUT /api/admin/cross-connects/{name}/members` (Instructor) sets the Cross-connect to hold
+  exactly the `{"members": [{"key", "node", "interface"}, ...]}` it is given: each new
+  External Interface connects and each one left out disconnects, all or none. It takes
+  `confirm` and `seen_duplicates` as a create does, and answers `{"name", "members"}`. An
+  empty list disconnects every Lab and removes the Cross-connect. It is refused with 404 for
+  an unknown Cross-connect or a Lab that is not running, with 409 for a member on another
+  Cross-connect or for duplicates not confirmed, and with 400 for a member refused, or for a
+  connect or disconnect that failed and was undone. The shapes are in the web UI guide.
+- `POST /api/admin/cross-connects/members/disable` and
+  `POST /api/admin/cross-connects/members/enable` (Instructor) take
+  `{"key", "node", "interface"}` and cut or restore that External Interface's
+  carrier, keeping it on its Cross-connect. They answer
+  `{"key", "node", "interface", "disabled"}`, are idempotent, and answer 404 when
+  the Lab is not running or the External Interface is on no Cross-connect.
+- `POST /api/admin/cross-connects/{name}/uplinks/{vni}/disable` and
+  `POST /api/admin/cross-connects/{name}/uplinks/{vni}/enable` (Instructor) take the
+  Uplink down or up, keeping its far end, VNI and options. They answer
+  `{"name", "uplink"}` with `disabled` set, are idempotent, and answer 404 for an
+  unknown Cross-connect or one with no Uplink of that VNI.
+- `PUT /api/admin/cross-connects/{name}/hub` (Instructor) with `{"hub": true}` marks the
+  Cross-connect as this server's hub, or `{"hub": false}` clears the mark. It answers
+  `{"name", "hub"}`; 404 for an unknown Cross-connect, and 400 when RSTP is off on this
+  server or the Host machine refused the priority.
+- `GET /api/admin/cross-connects` (Instructor) answers each Cross-connect's
+  members, each with its `disabled` flag and its `far_end` (`up` or `down`), and
+  its `uplinks`, a list sorted by VNI (empty when it has none), each as the add route
+  describes `uplink`, and its `member_mtu`, the smallest MTU among its Uplinks
+  (`null` with none), and `uplink_address`:
+  this server's Uplink address, or `null` when none is set. Learners never see
+  an Uplink. Each External Interface in `groups` says whether it is `connected`
+  and names its Cross-connect. Each Cross-connect's `duplicates` lists each
+  duplicate with its `source`: `groups` for one among its enabled members, named by the
+  Groups that hold it, or `far_end` for an address a far end was seen using, or
+  answered a probe for, that a member holds, named by that member's Lab. Such a duplicate
+  is listed while the far end keeps answering, clears within the Uplink's
+  `far_end_window_seconds` after it stops, and clears at once when the Uplink is disabled
+  or removed or the member is disabled (see the web UI guide).
+- The Uplink address is typed in Server settings' Network tab, and read and saved
+  through `GET` and `PUT /api/admin/server-settings` as `uplink_address` (see the
+  web UI guide). `MNIPLAB_UPLINK_ADDRESS` (optional IP address) pins it from the
+  server's environment: the field is then read-only, and a change is refused.
+  The Uplink address is the one a far end sends to. The tunnel uses it as its
+  local end only when this host holds it; behind a NAT, give the address of the
+  machine as the far end reaches it. Unset, the kernel chooses the local end.
 
-The full request and response shapes are in [web-ui.md](web-ui.md#labs).
+The full request and response shapes are in [web-ui.md](web-ui.md#labs) and
+[web-ui.md](web-ui.md#cross-connects); the Uplink's rules are in
+[VXLAN Uplinks](web-ui.md#vxlan-uplinks).
 
 ## DNS Web API
 

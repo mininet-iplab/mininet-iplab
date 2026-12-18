@@ -157,3 +157,37 @@ SERVICE_READY_TIMEOUT = 10.0
 # 802.1Q VLAN constants
 VLAN_MIN = 1
 VLAN_MAX = 4094
+
+# Cross-connects: the Open vSwitch bridges that connect Labs, and their VXLAN Uplinks.
+#: Prefix that marks a bridge as a Cross-connect, for cleanup and the sweep.
+CROSS_CONNECT_PREFIX = 'xc-'
+
+#: Prefix of a Cross-connect's Uplink device, a VXLAN port on its bridge.
+UPLINK_PREFIX = 'xu-'
+
+#: The UDP port VXLAN is registered on, and an Uplink's default.
+VXLAN_PORT = 4789
+
+#: The RSTP priority of a hub bridge, below the default 32768 so the hub is root.
+HUB_RSTP_PRIORITY = 16384
+
+#: The largest VXLAN Network Identifier.
+VNI_MAX = 16777215
+
+#: The MTU an External Interface has when no Uplink clamps it.
+STANDARD_MTU = 1500
+
+#: The MTU a VXLAN path over an IPv4 underlay carries: VXLAN adds 50 bytes.
+UPLINK_MTU_IPV4 = 1450
+
+#: The MTU a VXLAN path over an IPv6 underlay carries: VXLAN adds 70 bytes.
+UPLINK_MTU_IPV6 = 1430
+
+#: The smallest MTU an Instructor may give an Uplink.
+UPLINK_MTU_FLOOR = 1280
+
+#: Seconds between keepalives, inside a NAT's 32 to 40 second idle timeout.
+KEEPALIVE_INTERVAL = 15.0
+
+#: Seconds between a server's ring probes.
+RING_PROBE_INTERVAL = 2.0

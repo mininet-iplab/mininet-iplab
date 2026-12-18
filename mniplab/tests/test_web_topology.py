@@ -418,3 +418,110 @@ class InternetGatewayTopologyTests(unittest.TestCase):
         self.assertTrue(is_drawn(FakeNode('r1')))
         self.assertFalse(is_drawn(FakeNode('h9', hidden=True)))
         self.assertTrue(is_drawn(FakeNode('nat1', display_type='internet', hidden=True)))
+
+
+class _LabWithExternalInterfaces(FakeLab):
+    """A fake Lab whose External Interfaces are reported as the running Lab reports them."""
+
+    def __init__(self, *hosts, external=(), **kwargs):
+        super().__init__(*hosts, **kwargs)
+        self._external = list(external)
+
+    def external_interfaces_state(self):
+        return [dict(entry) for entry in self._external]
+
+
+class ExternalInterfaceTopologyTests(unittest.TestCase):
+    """An External Interface is its own kind of element, never a Link, and never names its Cross-connect."""
+
+    def _lab(self, external, hidden=False):
+        r1 = FakeNode.with_addresses('r1', '10.0.0.1', display_type='router', hidden=hidden)
+        h1 = FakeNode.with_addresses('h1', '10.0.0.2')
+        link = FakeLink(FakeIntf('r1-eth0', r1, ip='10.0.0.1'), FakeIntf('h1-eth0', h1, ip='10.0.0.2'))
+        return _LabWithExternalInterfaces(r1, h1, links=[link], external=external)
+
+    def test_each_external_interface_is_listed_with_its_node_interface_and_addresses(self):
+        lab = self._lab([{
+            'node': 'r1', 'interface': 'r1-eth1', 'addresses': ['10.77.0.1/24'], 'joined': True,
+        }])
+
+        topology = TopologyBuilder.build(lab)
+
+        self.assertEqual(topology['external_interfaces'], [{
+            'node': 'r1', 'interface': 'r1-eth1', 'addresses': ['10.77.0.1/24'],
+        }])
+
+    def test_the_payload_never_carries_the_cross_connect_the_joined_flag_or_the_host_end(self):
+        lab = self._lab([{
+            'node': 'r1', 'interface': 'r1-eth1', 'addresses': ['10.77.0.1/24'], 'joined': True,
+            'cross_connect': 'secret-xc', 'host_end': 'ab12-xi0',
+        }])
+
+        topology = TopologyBuilder.build(lab)
+
+        self.assertEqual(set(topology['external_interfaces'][0]), {'node', 'interface', 'addresses'})
+        self.assertNotIn('secret-xc', repr(topology))
+        self.assertNotIn('ab12-xi0', repr(topology))
+
+    def test_external_interfaces_are_not_links(self):
+        without = TopologyBuilder.build(self._lab([]))
+        with_external = TopologyBuilder.build(self._lab([{
+            'node': 'r1', 'interface': 'r1-eth1', 'addresses': ['10.77.0.1/24'], 'joined': False,
+        }]))
+
+        self.assertEqual(len(with_external['links']), len(without['links']))
+        self.assertNotIn('r1-eth1', repr(with_external['links']))
+
+    def test_an_external_interface_on_a_hidden_node_is_not_drawn(self):
+        lab = self._lab([{
+            'node': 'nat1', 'interface': 'nat1-eth0', 'addresses': ['192.0.2.1/24'], 'joined': False,
+        }])
+
+        self.assertEqual(TopologyBuilder.build(lab)['external_interfaces'], [])
+
+    def _relaying_lab(self, external):
+        from mniplab.dhcp.relay import Relay
+
+        r3 = FakeNode.with_addresses(
+            'r3', '10.30.0.1', display_type='router',
+            relays=[Relay('10.30.0.0/24', server='203.0.113.67')],
+        )
+        h3 = FakeNode.with_addresses('h3', '10.30.0.2')
+        return _LabWithExternalInterfaces(r3, h3, external=external)
+
+    def test_a_relay_whose_router_has_external_interfaces_lists_them_as_outside_via(self):
+        lab = self._relaying_lab([
+            {'node': 'r3', 'interface': 'r3-eth0', 'addresses': [], 'joined': True},
+            {'node': 'r3', 'interface': 'r3-eth2', 'addresses': [], 'joined': False},
+            {'node': 'h3', 'interface': 'h3-eth9', 'addresses': [], 'joined': False},
+        ])
+
+        relay = TopologyBuilder.build(lab)['relays'][0]
+
+        self.assertEqual(relay['outside_via'], ['r3-eth0', 'r3-eth2'])
+        self.assertFalse(relay['reachable'])
+
+    def test_a_relay_whose_router_has_no_external_interface_has_an_empty_outside_via(self):
+        relay = TopologyBuilder.build(self._relaying_lab([]))['relays'][0]
+
+        self.assertEqual(relay['outside_via'], [])
+
+    def test_a_relay_to_an_owned_address_stays_reachable_with_no_outside_via(self):
+        from mniplab.dhcp.relay import Relay
+
+        r1 = FakeNode.with_addresses('r1', '10.0.0.1', display_type='router')
+        r2 = FakeNode.with_addresses(
+            'r2', '10.0.0.2', '10.20.0.1', display_type='router',
+            relays=[Relay('10.20.0.0/24', server='10.0.0.1')],
+        )
+        lab = _LabWithExternalInterfaces(
+            r1, r2, external=[{'node': 'r2', 'interface': 'r2-eth5', 'addresses': [], 'joined': True}],
+        )
+
+        relay = TopologyBuilder.build(lab)['relays'][0]
+
+        self.assertEqual(relay['target_node'], 'r1')
+        self.assertTrue(relay['reachable'])
+
+    def test_a_lab_without_external_interfaces_has_an_empty_list(self):
+        self.assertEqual(TopologyBuilder.build(FakeLab())['external_interfaces'], [])

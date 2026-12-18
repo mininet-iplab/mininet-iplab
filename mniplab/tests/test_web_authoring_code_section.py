@@ -348,3 +348,58 @@ class CodeSectionLayoutAPITests(AuthoringAPIFixture):
             self.assertEqual(layout.json()["layout"]["nodes"]["r9"], {"x": 700, "y": 400})
 
         self._as("instructor", exercise)
+
+
+EXTERNAL_SCRIPT = (
+    "from mniplab import mnIPLab\n\n\n"
+    "def build_network():\n"
+    "    net = mnIPLab(topo=None, controller=None)\n"
+    "    r1 = net.addRouter('r1')\n"
+    "    h1 = net.addHost('h1')\n"
+    "    net.addLink(r1, h1, params1={'ip': '10.0.0.1/24'}, params2={'ip': '10.0.0.2/24'})\n"
+    "    net.addExternalInterface(r1, params={'ip': '10.77.0.1/24', 'ip6': '2001:db8:77::1/64'})\n"
+    "    net.addExternalInterface(h1)\n"
+    "    return net\n"
+)
+
+
+@pytest.mark.unit
+class ExternalInterfaceDrawingAPITests(AuthoringAPIFixture):
+    """A script's addExternalInterface calls are drawn as stubs, numbered by the Node's next port."""
+
+    async def _drawing(self, client, draft):
+        drawn = await client.get(f"/api/authoring/drafts/{draft['id']}/drawing")
+        self.assertEqual(drawn.status_code, 200, drawn.text)
+        return drawn.json()
+
+    def test_a_python_draft_draws_each_external_interface_with_its_node_and_addresses(self) -> None:
+        async def exercise(client):
+            uploaded = await client.post("/api/authoring/drafts/upload", files={
+                "file": ("lab.py", EXTERNAL_SCRIPT.encode("utf-8"), "text/x-python")})
+            self.assertEqual(uploaded.status_code, 201, uploaded.text)
+            drawing = await self._drawing(client, uploaded.json())
+            self.assertEqual(drawing["source"], "script")
+            self.assertEqual(drawing["external_interfaces"], [
+                {"node": "r1", "interface": "r1-eth1",
+                 "addresses": ["10.77.0.1/24", "2001:db8:77::1/64"],
+                 "joined": False, "line": 9},
+                {"node": "h1", "interface": "h1-eth1", "addresses": [],
+                 "joined": False, "line": 10},
+            ])
+
+        self._as("instructor", exercise)
+
+    def test_a_canvas_draft_draws_only_the_external_interfaces_its_code_section_adds(self) -> None:
+        async def exercise(client):
+            draft = await self._router_draft(client)
+            draft["topology"]["nodes"][1]["external_interfaces"] = [
+                {"interface_id": "if-000000000021"}]
+            draft["code_section"] = "net.addExternalInterface(r1, params={'ip': '10.77.0.1/24'})\n"
+            draft = (await client.put(f"/api/authoring/drafts/{draft['id']}", json={
+                "revision": draft["revision"], "document": draft})).json()
+            drawing = await self._drawing(client, draft)
+            self.assertEqual(drawing["external_interfaces"], [
+                {"node": "r1", "interface": "r1-eth1", "addresses": ["10.77.0.1/24"],
+                 "joined": False, "line": 1}])
+
+        self._as("instructor", exercise)

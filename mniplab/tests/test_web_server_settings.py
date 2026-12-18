@@ -31,6 +31,7 @@ from mniplab.tests.fakes import (
     FakeTerminalCloserMixin,
     FrozenSessionClockMixin,
     LoginClientMixin,
+    fake_root_namespace,
 )
 from mniplab.tests.test_web_multi_lab import MultiLabModeMixin
 from mniplab.tests.test_web_terminal_budget import FakeLab, FakeSpawner
@@ -41,6 +42,8 @@ from mniplab.webserver.groups import Groups, catalog_ids
 from mniplab.webserver.private_file import write_private_json
 from mniplab.webserver.services import TerminalService
 from mniplab.webserver.logins import LoginStore, generate_login_password
+from mniplab.crossconnect.values import FarEnd, Mtu, UplinkKind, Vni
+from mniplab.webserver.cross_connect import Uplink
 from mniplab.webserver.server_settings import LIMITS, SettingsStore
 
 #: The six Limits, as the dialog shows them in Multi-Lab Mode.
@@ -52,6 +55,11 @@ ALL_LIMITS = [
     "session_per_user_cap",
     "lab_cap",
 ]
+
+
+def _uplinked_cross_connects() -> list:
+    """The Cross-connects holding an Uplink, as ``serve`` tells the Settings Store."""
+    return sorted(registry.cross_connects.uplinks)
 
 
 class ServerFilesMixin:
@@ -77,6 +85,11 @@ class ServerFilesMixin:
             self.addCleanup(  # type: ignore[attr-defined]
                 setattr, settings, limit.name, getattr(settings, limit.name)
             )
+        self.addCleanup(  # type: ignore[attr-defined]
+            setattr, settings, "uplink_address", settings.uplink_address
+        )
+        # The dialog lists this host's addresses as hints; the fake root namespace holds none until a test gives it some.
+        self.kernel, _ = fake_root_namespace(self)  # type: ignore[arg-type]
         previous_groups = registry.groups
         registry.groups = Groups(os.path.join(self.storage, "assignments.json"))
         self.addCleanup(setattr, registry, "groups", previous_groups)  # type: ignore[attr-defined]
@@ -96,7 +109,7 @@ class ServeMixin(ServerFilesMixin):
 
     def serve(self) -> None:
         """Open the Settings Store as ``serve`` does at start, over the same files."""
-        registry.settings_store = SettingsStore(self.store_path, settings)
+        registry.settings_store = SettingsStore(self.store_path, settings, _uplinked_cross_connects)
         registry.settings_store.load()
         settings.use_login_store(LoginStore(self.logins_path))
 
@@ -121,6 +134,13 @@ class ServeMixin(ServerFilesMixin):
 @pytest.mark.unit
 class ReadLimitsTests(ServeMixin, LoginClientMixin, FakeTerminalCloserMixin, unittest.TestCase):
     """The Instructor reads the Limits; a Learner reaches no settings route."""
+
+    def test_the_dialog_offers_no_cross_connect_rstp_setting(self) -> None:
+        self.open_session(role="instructor")
+
+        response = self.client.get("/api/admin/server-settings")
+
+        self.assertNotIn("crossconnect_rstp", response.text)
 
     def test_the_instructor_reads_five_limits_in_single_lab_mode(self) -> None:
         self.open_session(role="instructor")
@@ -643,6 +663,154 @@ class ClearLimitTests(ServeMixin, LoginClientMixin, FakeTerminalCloserMixin, uni
         self.assertEqual(restarted.terminal_idle_timeout, 300)
         self.assertEqual(restarted.terminal_per_session_cap, 5)
         self.assertTrue(os.path.exists(beside))
+
+
+@pytest.mark.unit
+class UplinkAddressTests(ServeMixin, LoginClientMixin, FakeTerminalCloserMixin, unittest.TestCase):
+    """The Uplink address is typed once in Server settings: validated, pinned by the environment, kept over ``.env``, and fixed while an Uplink exists."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for patcher in (
+            patch.dict(os.environ),
+            patch.object(settings, "uplink_address", None),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.kernel.add_address("eth0", "203.0.113.10/24")
+        self.kernel.add_address("eth0", "2001:db8::10/64")
+        os.environ.pop("MNIPLAB_UPLINK_ADDRESS", None)
+        self.open_session(role="instructor")
+
+    def save_uplink(self, value: Any) -> Any:
+        """Save the Uplink address as the Network tab does, and return the answer."""
+        return self.client.put("/api/admin/server-settings", json={"uplink_address": value})
+
+    def uplink_read(self) -> Dict[str, Any]:
+        """The Uplink address the Network tab reads: its value, whether it is pinned, and this server's addresses."""
+        response = self.client.get("/api/admin/server-settings")
+        assert response.status_code == 200, response.text
+        return response.json()["uplink_address"]
+
+    def env_file(self, text: str) -> str:
+        """Write a ``.env`` beside the server's files, and return its path."""
+        path = os.path.join(self.storage, ".env")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def serve_with(self, env_file: str) -> None:
+        """Open the Settings Store over settings read from ``env_file``, as a server started there would."""
+        registry.settings_store = SettingsStore(
+            self.store_path, Settings(_env_file=env_file), _uplinked_cross_connects,  # type: ignore[call-arg]
+        )
+        registry.settings_store.load()
+
+    def restart(self, env_file: str) -> Settings:
+        """The settings a server restarted over the same files, and this ``.env``, comes up with."""
+        restarted = Settings(_env_file=env_file)  # type: ignore[call-arg]
+        SettingsStore(self.store_path, restarted, _uplinked_cross_connects).load()
+        return restarted
+
+    def test_the_read_route_shows_the_address_unset_unpinned_with_this_servers_addresses(self) -> None:
+        self.assertEqual(self.uplink_read(), {
+            "value": None, "pinned": False, "addresses": ["203.0.113.10", "2001:db8::10"],
+        })
+
+    def test_a_saved_address_is_stored_in_its_normal_form_and_read_back(self) -> None:
+        response = self.save_uplink("2001:DB8::7")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.uplink_read()["value"], "2001:db8::7")
+        self.assertEqual(settings.uplink_address, "2001:db8::7")
+        with open(self.store_path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"uplink_address": "2001:db8::7"})
+
+    def test_an_address_that_is_not_an_ip_address_is_refused_naming_the_field(self) -> None:
+        response = self.save_uplink("example.org")
+
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.json()["field"], "uplink_address")
+        self.assertIsNone(settings.uplink_address)
+        self.assertFalse(os.path.exists(self.store_path))
+
+    def test_a_saved_address_survives_a_restart_and_wins_over_the_env_file(self) -> None:
+        env_file = self.env_file("MNIPLAB_UPLINK_ADDRESS=198.51.100.9\n")
+        self.serve_with(env_file)
+        self.assertEqual(self.uplink_read()["value"], "198.51.100.9")
+
+        response = self.save_uplink("203.0.113.7")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.restart(env_file).uplink_address, "203.0.113.7")
+
+    def test_clearing_the_address_drops_the_saved_one_and_falls_back_to_the_env_file(self) -> None:
+        env_file = self.env_file("MNIPLAB_UPLINK_ADDRESS=198.51.100.9\n")
+        self.serve_with(env_file)
+        self.assertEqual(self.save_uplink("203.0.113.7").status_code, 200)
+
+        response = self.save_uplink("")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.uplink_read()["value"], "198.51.100.9")
+        with open(self.store_path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {})
+        self.assertEqual(self.restart(env_file).uplink_address, "198.51.100.9")
+
+    def test_clearing_the_address_with_no_env_file_leaves_it_unset_after_a_restart(self) -> None:
+        self.assertEqual(self.save_uplink("203.0.113.7").status_code, 200)
+
+        response = self.save_uplink(None)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(settings.uplink_address)
+        self.assertIsNone(self.restart(os.path.join(self.storage, ".env")).uplink_address)
+
+    def test_an_address_exported_where_the_server_started_pins_the_field(self) -> None:
+        with patch.dict(os.environ, {"MNIPLAB_UPLINK_ADDRESS": "198.51.100.9"}), \
+                patch.object(settings, "uplink_address", "198.51.100.9"):
+            pinned = self.uplink_read()["pinned"]
+            changing = self.save_uplink("203.0.113.7")
+            clearing = self.save_uplink("")
+            unchanged = self.save_uplink("198.51.100.9")
+
+        self.assertTrue(pinned)
+        for refused in (changing, clearing):
+            self.assertEqual(refused.status_code, 422, refused.text)
+            self.assertEqual(refused.json()["field"], "uplink_address")
+            self.assertIn("set where the server was started", refused.json()["detail"])
+        self.assertEqual(unchanged.status_code, 200, unchanged.text)
+        self.assertFalse(os.path.exists(self.store_path))
+
+    def test_a_change_is_refused_while_cross_connects_hold_uplinks_and_names_them(self) -> None:
+        uplink = Uplink(kind=UplinkKind.SERVER, far_end=FarEnd("192.0.2.2", 4789), vni=Vni(4242), mtu=Mtu(1450))
+        with patch.object(settings, "uplink_address", "203.0.113.7"), \
+                patch.dict(registry.cross_connects.uplinks, {"lab2": uplink, "lab1": uplink}):
+            changing = self.save_uplink("198.51.100.9")
+            clearing = self.save_uplink("")
+            kept = settings.uplink_address
+
+        for response in (changing, clearing):
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertEqual(response.json()["field"], "uplink_address")
+            self.assertIn("lab1, lab2", response.json()["detail"])
+        self.assertEqual(kept, "203.0.113.7")
+        self.assertFalse(os.path.exists(self.store_path))
+
+    def test_the_same_address_is_kept_while_cross_connects_hold_uplinks(self) -> None:
+        uplink = Uplink(kind=UplinkKind.SERVER, far_end=FarEnd("192.0.2.2", 4789), vni=Vni(4242), mtu=Mtu(1450))
+        with patch.object(settings, "uplink_address", "203.0.113.7"), \
+                patch.dict(registry.cross_connects.uplinks, {"lab1": uplink}):
+            response = self.save_uplink("203.0.113.7")
+
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_a_learner_is_refused_the_address_on_every_settings_route(self) -> None:
+        self.open_session(role="learner")
+
+        self.assertEqual(self.client.get("/api/admin/server-settings").status_code, 403)
+        self.assertEqual(self.save_uplink("203.0.113.7").status_code, 403)
+        self.assertIsNone(settings.uplink_address)
 
 
 @pytest.mark.unit

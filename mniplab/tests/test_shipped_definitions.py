@@ -1,5 +1,6 @@
 """Shipped Lab Examples prepared as editable authoring definitions."""
 
+import ast
 import os
 import tempfile
 import unittest
@@ -9,6 +10,22 @@ import pytest
 from mniplab.tests.authoring_fixtures import PREPARED, draft_from_shipped
 from mniplab.tests.labs import EXAMPLES_DIR, catalogue
 from mniplab.webserver.authoring import AuthoringRepository, DraftNotFoundError, shipped_definition
+from mniplab.webserver.authoring_python import generate_python
+
+#: Each transit Example's border Router, and the External Interface line its
+#: definition's Code section declares, as the generated script must state it.
+TRANSIT_EXTERNAL_INTERFACES = {
+    "transit-isp-lab": (
+        "isp1",
+        "net.addExternalInterface(isp1, params={'ip': '100.64.0.1/29', "
+        "'ip6': '2001:db8:ffff::1/64'})",
+    ),
+    "transit-customer-lab": (
+        "ce1",
+        "net.addExternalInterface(ce1, params={'ip': '100.64.0.2/29', "
+        "'ip6': '2001:db8:ffff::2/64'})",
+    ),
+}
 
 
 @pytest.mark.unit
@@ -129,3 +146,45 @@ class ShippedDefinitionTests(unittest.TestCase):
                       nodes["isp1"]["frr_config"])
         with open(os.path.join(EXAMPLES_DIR, "bgp-dc-lab.py"), encoding="utf-8") as script:
             self.assertNotIn("dev lo", script.read())
+
+    def test_each_transit_definition_generates_its_external_interface_in_build_network(self) -> None:
+        for example_id, (router, line) in TRANSIT_EXTERNAL_INTERFACES.items():
+            with self.subTest(example_id):
+                script = generate_python(draft_from_shipped(self.repository, example_id))
+                tree = ast.parse(script)
+                build = next(item for item in tree.body
+                             if isinstance(item, ast.FunctionDef) and item.name == "build_network")
+                declared = [node for node in ast.walk(build)
+                            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                            and node.func.attr == "addExternalInterface"]
+                self.assertEqual(len(declared), 1)
+                target = declared[0].args[0]
+                assert isinstance(target, ast.Name)
+                # The variable must be the one the script defines for that Router.
+                creator = next(node.value for node in build.body
+                               if isinstance(node, ast.Assign)
+                               and any(isinstance(t, ast.Name) and t.id == target.id
+                                       for t in node.targets))
+                assert isinstance(creator, ast.Call)
+                self.assertEqual(target.id, router)
+                self.assertEqual(ast.literal_eval(creator.args[0]), router)
+                # Line wrapping is the generator's business; the call must match.
+                expected = ast.parse(line).body[0]
+                assert isinstance(expected, ast.Expr)
+                self.assertEqual(ast.unparse(declared[0]), ast.unparse(expected.value))
+
+    def test_each_transit_definition_holds_its_external_interface_on_the_canvas(self) -> None:
+        for example_id, (router, _line) in TRANSIT_EXTERNAL_INTERFACES.items():
+            with self.subTest(example_id):
+                draft = draft_from_shipped(self.repository, example_id)
+                node = next(item for item in draft["topology"]["nodes"] if item["name"] == router)
+                self.assertEqual(len(node["external_interfaces"]), 1)
+                self.assertFalse(draft.get("code_section", "").strip())
+
+    def test_a_definition_without_a_code_section_declares_no_external_interface(self) -> None:
+        for example_id in ("static-lab", "secure-bgp-lab"):
+            with self.subTest(example_id):
+                self.assertNotIn("code_section", shipped_definition(example_id, EXAMPLES_DIR))
+                draft = draft_from_shipped(self.repository, example_id)
+                self.assertNotIn("code_section", draft)
+                self.assertNotIn("addExternalInterface", generate_python(draft))

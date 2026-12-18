@@ -494,5 +494,25 @@ class TargetTests(unittest.TestCase):
         self.assertIn("Container Host", self.error("c1", "c1-eth0") or "")
 
 
+class ExternalInterfaceTargetTests(unittest.TestCase):
+    """An External Interface is an Interface of its Router, so the existing rule admits it."""
+
+    TOPOLOGY = {
+        "nodes": [{"id": "r1", "type": "router"}],
+        "links": [],
+    }
+
+    def test_an_external_interface_of_a_router_is_a_capture_target(self):
+        interfaces = ["r1-eth0", "r1-eth1"]  # r1-eth1 is an External Interface, on no drawn Link
+        self.assertIsNone(
+            capture_target_error(self.TOPOLOGY, "r1", "r1-eth1", interfaces)
+        )
+
+    def test_an_external_interface_the_router_does_not_have_is_refused(self):
+        self.assertIn(
+            "no Interface named",
+            capture_target_error(self.TOPOLOGY, "r1", "r1-eth9", ["r1-eth0", "r1-eth1"]) or "",
+        )
+
 if __name__ == "__main__":
     unittest.main()

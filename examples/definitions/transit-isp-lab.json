@@ -1,0 +1,84 @@
+{
+  "schema_version": 4,
+  "address_family": "dual",
+  "persistent_config": true,
+  "example": "transit-isp-lab",
+  "seeds": "frr-config/transit-isp-lab",
+  "topology": {
+    "nodes": [
+      {
+        "id": "isp1",
+        "name": "isp1",
+        "type": "router",
+        "protocols": [
+          "BGP"
+        ],
+        "fast_timers": false,
+        "startup": [],
+        "external_interfaces": [
+          {
+            "interface_id": "if-000000000005",
+            "ipv4": "100.64.0.1/29",
+            "ipv6": "2001:db8:ffff::1/64"
+          }
+        ]
+      },
+      {
+        "id": "isp2",
+        "name": "isp2",
+        "type": "router",
+        "protocols": [],
+        "fast_timers": false,
+        "startup": []
+      },
+      {
+        "id": "srv1",
+        "name": "srv1",
+        "type": "host",
+        "ipv4_gateway": "203.0.113.1",
+        "ipv6_gateway": "2001:db8:100::1",
+        "startup": []
+      }
+    ],
+    "links": [
+      {
+        "id": "srv1-isp2",
+        "ends": [
+          {
+            "node_id": "srv1",
+            "interface_id": "if-000000000001",
+            "port": 0,
+            "ipv4": "203.0.113.10/24",
+            "ipv6": "2001:db8:100::10/64"
+          },
+          {
+            "node_id": "isp2",
+            "interface_id": "if-000000000002",
+            "port": 0,
+            "ipv4": "203.0.113.1/24",
+            "ipv6": "2001:db8:100::1/64"
+          }
+        ]
+      },
+      {
+        "id": "isp2-isp1",
+        "ends": [
+          {
+            "node_id": "isp2",
+            "interface_id": "if-000000000003",
+            "port": 1,
+            "ipv4": "10.50.0.2/30",
+            "ipv6": "2001:db8:50::2/64"
+          },
+          {
+            "node_id": "isp1",
+            "interface_id": "if-000000000004",
+            "port": 0,
+            "ipv4": "10.50.0.1/30",
+            "ipv6": "2001:db8:50::1/64"
+          }
+        ]
+      }
+    ]
+  }
+}

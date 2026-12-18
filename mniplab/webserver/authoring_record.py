@@ -38,9 +38,11 @@ async def record_script(package: str, script: str, keep: bool = False) -> Dict[s
         keep: Also record Router Seed destinations for Keep.
 
     Returns:
-        ``nodes`` (``name``, ``kind``, ``line``) and ``links`` (``ends`` of
-        ``node`` and ``port``, and ``line``), in the order the script made
-        them; ``line`` is the script's own line that made each one.
+        ``nodes`` (``name``, ``kind``, ``line``), ``links`` (``ends`` of
+        ``node`` and ``port``, and ``line``) and ``external_interfaces``
+        (``node``, ``interface``, ``addresses``, ``joined`` and ``line``), in
+        the order the script made them; ``line`` is the script's own line
+        that made each one.
 
     Raises:
         RecordError: The script failed, or did not finish in time.
@@ -96,14 +98,15 @@ def code_section_drawing(recorded: Dict[str, Any], first_line: int) -> Dict[str,
         first_line: The script's line holding the Code section's first line.
 
     Returns:
-        The Code section's ``nodes`` and ``links``, each ``line`` counted
-        from 1 at the Code section's first line.
+        The Code section's ``nodes``, ``links`` and ``external_interfaces``,
+        each ``line`` counted from 1 at the Code section's first line.
     """
     def own(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         return [{**item, "line": item["line"] - first_line + 1} for item in items
                 if item["line"] is not None and item["line"] >= first_line]
 
-    return {"nodes": own(recorded["nodes"]), "links": own(recorded["links"])}
+    return {"nodes": own(recorded["nodes"]), "links": own(recorded["links"]),
+            "external_interfaces": own(recorded["external_interfaces"])}
 
 
 #: How the running Topology's Node types draw on the canvas.
@@ -119,8 +122,9 @@ def running_drawing(topology: Dict[str, Any], document: Dict[str, Any]) -> Dict[
         document: The draft the Preview was started from.
 
     Returns:
-        ``nodes`` and ``links`` as :func:`record_script` gives them, with no
-        lines; for a Canvas draft, only those its canvas does not draw.
+        ``nodes``, ``links`` and ``external_interfaces`` as :func:`record_script`
+        gives them, with no lines; an External Interface also carries its
+        ``joined`` state. For a Canvas draft, only those its canvas does not draw.
     """
     def port(interface: str) -> Optional[int]:
         number = re.search(r"eth(\d+)$", interface or "")
@@ -132,15 +136,30 @@ def running_drawing(topology: Dict[str, Any], document: Dict[str, Any]) -> Dict[
     links: List[Dict[str, Any]] = [{"ends": [{"node": link["source"], "port": port(link["source_intf"])},
                        {"node": link["target"], "port": port(link["target_intf"])}],
               "line": None} for link in topology["links"]]
+    externals: List[Dict[str, Any]] = [
+        {"node": entry["node"], "interface": entry["interface"],
+         "addresses": list(entry["addresses"]), "line": None}
+        for entry in topology.get("external_interfaces", [])]
     if document.get("kind") != "python":
-        # The canvas draws its own Nodes and Links; the rest came from code.
+        # The canvas draws its own Nodes, Links and External Interfaces; the rest came from code.
         names = {node["id"]: node["name"] for node in document["topology"]["nodes"]}
         drawn = {frozenset((names[end["node_id"]], end["port"]) for end in link["ends"])
                  for link in document["topology"]["links"]}
         nodes = [node for node in nodes if node["name"] not in names.values()]
         links = [link for link in links if frozenset(
             (end["node"], end["port"]) for end in link["ends"]) not in drawn]
-    return {"nodes": nodes, "links": links}
+        # A Node's own External Interfaces come first in the running Lab, as the
+        # generated script declares them before the Code section.
+        left = {node["name"]: len(node.get("external_interfaces", []))
+                for node in document["topology"]["nodes"]}
+        kept = []
+        for entry in externals:
+            if left.get(entry["node"], 0) > 0:
+                left[entry["node"]] -= 1
+            else:
+                kept.append(entry)
+        externals = kept
+    return {"nodes": nodes, "links": links, "external_interfaces": externals}
 
 
 # ---------------------------------------------------------------------------
@@ -202,6 +221,7 @@ class _RecordingNetwork(_Absorber):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self.nameToNode: Dict[str, _Node] = {}
         self.links: List[Dict[str, Any]] = []
+        self.externals: List[Dict[str, Any]] = []
         self.order: List[_Node] = []
 
     def _line(self) -> Optional[int]:
@@ -265,6 +285,24 @@ class _RecordingNetwork(_Absorber):
             if (params.get(key) or {}).get("nat") == "outside":
                 end["outside"] = True
         self.links.append({"ends": ends, "line": self._line()})
+        return _Absorber()
+
+    def addExternalInterface(self, node: Any, params: Optional[Dict[str, Any]] = None,
+                             dad_mode: Any = None) -> _Absorber:
+        """Record an External Interface with its Node, its name and its addresses.
+
+        The name is the Node's next port, as the Lab numbers it; the host-side
+        end is outside the Lab, so it is never joined while a script is recorded.
+        """
+        owner = node if isinstance(node, _Node) else self[node]
+        fields = params or {}
+        self.externals.append({
+            "node": owner.name,
+            "interface": f"{owner.name}-eth{owner.new_port(None)}",
+            "addresses": [str(fields[key]) for key in ("ip", "ip6") if fields.get(key)],
+            "joined": False,
+            "line": self._line(),
+        })
         return _Absorber()
 
     def __getitem__(self, name: Any) -> _Node:
@@ -356,6 +394,7 @@ def _record(script: str, keep: bool = False) -> Dict[str, Any]:
         "nodes": [{"name": node.name, "kind": node.kind, "line": node.line,
                    **({"nat": node.nat} if node.nat else {})} for node in net.order],
         "links": net.links,
+        "external_interfaces": net.externals,
     }
 
 
