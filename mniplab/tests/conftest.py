@@ -1,5 +1,7 @@
 """Pytest marker handling and shared fixtures for Mininet-IPLab tests."""
 
+import gc
+import logging
 import os
 import shutil
 import subprocess
@@ -8,6 +10,7 @@ from functools import lru_cache
 
 import pytest
 
+from mniplab.constants import LABS_DIR
 from mniplab.tests.fakes import CommandRecorder, FakeIntf, FakeNode
 
 KEYMGR_STUB = """#!/usr/bin/env python3
@@ -253,3 +256,77 @@ def pytest_collection_modifyitems(config, items):
 
         if item.get_closest_marker("requires_browser") and not browser_ok:
             item.add_marker(pytest.mark.skip(reason=browser_reason))
+
+
+# A Lab a test starts and never stops keeps its directory under LABS_DIR, and a
+# later test that expects a single alive Lab then fails far from the cause.
+# Each module's Lab directories are compared before its first test and after
+# its last teardown, so class fixtures may hold a Lab across tests.
+_lab_dirs_before_module: dict[str, set[str]] = {}
+_lab_dir_first_seen: dict[str, str] = {}
+
+
+def _lab_dirs() -> set[str]:
+    try:
+        return set(os.listdir(LABS_DIR))
+    except FileNotFoundError:
+        return set()
+
+
+# A background task that raises is reported only by asyncio's logger, often
+# when the task is collected long after its test passed, so the run stays
+# green. Each module's asyncio errors are gathered and fail its last teardown.
+class _AsyncioErrors(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.ERROR)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        # Only a raised exception; a pending task destroyed at teardown (as
+        # Playwright's route handlers are) carries none and is not a failure.
+        if record.exc_info:
+            self.messages.append(self.format(record))
+
+
+_asyncio_errors = _AsyncioErrors()
+logging.getLogger("asyncio").addHandler(_asyncio_errors)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item: pytest.Item) -> Iterator[None]:
+    """Record the Lab directories that exist before a module's first test."""
+    module = item.nodeid.split("::")[0]
+    if module not in _lab_dirs_before_module:
+        _lab_dirs_before_module[module] = _lab_dirs()
+        _asyncio_errors.messages.clear()
+    return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item, nextitem: pytest.Item | None) -> Iterator[None]:
+    """Fail a module's last teardown on a leaked Lab directory or asyncio exception."""
+    result = yield
+    module = item.nodeid.split("::")[0]
+    now = _lab_dirs()
+    for key in now - _lab_dirs_before_module.get(module, now):
+        _lab_dir_first_seen.setdefault(key, item.nodeid)
+    if nextitem is not None and nextitem.nodeid.split("::")[0] == module:
+        return result
+    leaked = sorted(now - _lab_dirs_before_module.pop(module, now))
+    if leaked:
+        culprits = "\n".join(
+            f"  {key}: first seen after {_lab_dir_first_seen[key]}" for key in leaked
+        )
+        raise AssertionError(
+            f"{module} left Lab directories under {LABS_DIR}; a test started a Lab and "
+            f"never stopped it (or a Lab was started outside the tests meanwhile):\n{culprits}"
+        )
+    gc.collect()
+    if _asyncio_errors.messages:
+        errors = "\n".join(_asyncio_errors.messages)
+        _asyncio_errors.messages.clear()
+        raise AssertionError(
+            f"{module} logged asyncio exceptions, such as a background task that "
+            f"raised and was never awaited:\n{errors}"
+        )
+    return result

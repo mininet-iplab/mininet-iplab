@@ -47,6 +47,7 @@ except ImportError:
     sync_playwright = None  # type: ignore[assignment]
     expect = None  # type: ignore[assignment]
 
+from mniplab.tests.fakes import fresh_registry_locks
 from mniplab.webserver import create_app
 from mniplab.webserver.auth import active_sessions, create_session
 
@@ -135,6 +136,7 @@ class LiveServerMixin:
     browser: Browser | None = None
     server: LiveServer
     base_url: str = ""
+    _registry_locks: list[Any] = []
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -142,6 +144,11 @@ class LiveServerMixin:
             raise unittest.SkipTest("playwright is not installed")
         cls.playwright = None
         cls.browser = None
+
+        # This server's event loop is new; the shared registry's locks may not be.
+        cls._registry_locks = fresh_registry_locks()
+        for patcher in cls._registry_locks:
+            patcher.start()
 
         cls.server = LiveServer()
         cls.base_url = cls.server.base_url
@@ -163,6 +170,8 @@ class LiveServerMixin:
 
         if hasattr(cls, "server"):
             cls.server.stop()
+        while cls._registry_locks:
+            cls._registry_locks.pop().stop()
 
     @contextlib.contextmanager
     def signed_in_page(

@@ -4,7 +4,6 @@ Page fixtures, seeded drafts, keyboard helpers for the row editors and the
 classroom journey, and the rendered accessibility audit.
 """
 
-import asyncio
 import copy
 import os
 import re
@@ -494,9 +493,6 @@ class ClassroomFixture(LiveServerMixin, unittest.TestCase):
                 "launcher",
                 LabChild.launch if self.real_labs else FakeLauncher(),
             ),
-            patch.object(registry.lab_service, "lab_lock", asyncio.Lock()),
-            patch.object(registry.terminal_service, "terminals_lock", asyncio.Lock()),
-            patch.object(registry.capture_service, "_lock", asyncio.Lock()),
         ]
         self.conditions: list[dict[str, Any]] = []
         if not self.real_labs:

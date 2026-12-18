@@ -1,6 +1,6 @@
 """Tests that the web UI package speaks the project's own vocabulary.
 
-`CONTEXT.md` is the domain glossary, and each entry carries an `_Avoid_` line
+`GLOSSARY.md` is the domain glossary, and each entry carries an `_Avoid_` line
 naming the words that must not be used for that concept.  Nothing enforced
 those lines, so the code drifted: for four months `PTYSession`,
 `registry.get_sessions()` and `/api/admin/sessions` all meant **Terminal**
@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CONTEXT_PATH = REPO_ROOT / "CONTEXT.md"
+GLOSSARY_PATH = REPO_ROOT / "GLOSSARY.md"
 WEBSERVER_PATH = REPO_ROOT / "mniplab" / "webserver"
 
 # The glossary entries whose _Avoid_ lines are enforced.  Terminal and Session
@@ -94,7 +94,7 @@ def _avoid_words() -> Dict[str, List[str]]:
 
     found: Dict[str, List[str]] = {}
     current: str = ""
-    for line in CONTEXT_PATH.read_text(encoding="utf-8").splitlines():
+    for line in GLOSSARY_PATH.read_text(encoding="utf-8").splitlines():
         term_match = term_pattern.match(line)
         if term_match:
             current = term_match.group(1)
@@ -164,8 +164,8 @@ def _scanned_files() -> List[Path]:
 
 
 @unittest.skipUnless(
-    CONTEXT_PATH.exists(),
-    "CONTEXT.md is gitignored and never reaches the remote, so this check is "
+    GLOSSARY_PATH.exists(),
+    "GLOSSARY.md is gitignored and never reaches the remote, so this check is "
     "local-only by design",
 )
 class GlossaryVocabularyTests(unittest.TestCase):
@@ -180,7 +180,7 @@ class GlossaryVocabularyTests(unittest.TestCase):
         found = _avoid_words()
         self.assertEqual(
             sorted(ENFORCED_TERMS), sorted(found),
-            f"CONTEXT.md no longer has an _Avoid_ line for every enforced "
+            f"GLOSSARY.md no longer has an _Avoid_ line for every enforced "
             f"term; found {sorted(found)}",
         )
         self.assertIn("pty", found["Terminal"])
@@ -214,7 +214,7 @@ class GlossaryVocabularyTests(unittest.TestCase):
 
         self.assertEqual(
             [], offences,
-            "the web UI package uses words CONTEXT.md bans for Terminal or "
+            "the web UI package uses words GLOSSARY.md bans for Terminal or "
             "Session. Rename them, or — if the use is genuinely something "
             "else — add an exemption with its reason in "
             "mniplab/tests/test_vocabulary.py:\n" + "\n".join(offences),

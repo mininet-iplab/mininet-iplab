@@ -712,6 +712,25 @@ class FakeTerminalCloserMixin:
         self.addCleanup(auth.set_terminal_counter, None)  # type: ignore[attr-defined]
 
 
+def fresh_registry_locks() -> list[Any]:
+    """Return patchers giving the registry's long-lived services new locks.
+
+    An ``asyncio.Lock`` binds to the event loop that first waits on it. A real
+    server has one loop for its whole life, but the tests share one registry
+    across many, so a lock waited on in an earlier loop raises in a later one.
+
+    Returns:
+        Unstarted patchers; the caller starts and stops them.
+    """
+    from mniplab.webserver import registry
+
+    return [
+        patch.object(registry.lab_service, "lab_lock", asyncio.Lock()),
+        patch.object(registry.terminal_service, "terminals_lock", asyncio.Lock()),
+        patch.object(registry.capture_service, "_lock", asyncio.Lock()),
+    ]
+
+
 class FakeLabAliveMixin:
     """Test-case mixin keeping an empty fake Lab alive under ``FAKE_LAB_KEY``.
 

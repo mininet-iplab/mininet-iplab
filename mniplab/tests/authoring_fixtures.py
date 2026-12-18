@@ -19,6 +19,7 @@ import pytest
 
 from mniplab.labprocess import LabChild
 from mniplab.persistent_config import ConfigCopies
+from mniplab.tests.fakes import fresh_registry_locks
 from mniplab.tests.labs import EXAMPLES_DIR
 from mniplab.tests.test_web_multi_lab import FakeLauncher
 from mniplab.webserver import auth, create_app, registry
@@ -183,6 +184,11 @@ class AuthoringAPIFixture(unittest.TestCase):
         return draft
 
     def _launch_with(self, mode, launcher):
+        if launcher == LabChild.launch:
+            raise TypeError(
+                "real Labs need fresh registry locks per test; subclass "
+                "RealLabAuthoringFixture and call self._real_labs(mode)"
+            )
         patchers = [
             patch.object(settings, "lab_mode", mode),
             patch.object(registry.lab_service, "launcher", launcher),
@@ -305,9 +311,7 @@ class RealLabAuthoringFixture(AuthoringAPIFixture):
         # registry-wide lock contended in one loop is bound to it.
         for patcher in (patch.object(settings, "lab_mode", mode),
                         patch.object(registry.lab_service, "launcher", LabChild.launch),
-                        patch.object(registry.lab_service, "lab_lock", asyncio.Lock()),
-                        patch.object(registry.terminal_service, "terminals_lock", asyncio.Lock()),
-                        patch.object(registry.capture_service, "_lock", asyncio.Lock())):
+                        *fresh_registry_locks()):
             patcher.start()
             self.addCleanup(patcher.stop)
 

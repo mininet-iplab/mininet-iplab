@@ -3,18 +3,17 @@
 import httpx2
 import pytest
 
-from mniplab.labprocess import LabChild
-from mniplab.tests.authoring_fixtures import AuthoringAPIFixture
+from mniplab.tests.authoring_fixtures import RealLabAuthoringFixture
 from mniplab.tests.labs import authored_rpki_test_lab
 from mniplab.webserver import registry
 
 
 @pytest.mark.integration
-class PythonRPKIKeepLabTests(AuthoringAPIFixture):
+class PythonRPKIKeepLabTests(RealLabAuthoringFixture):
     """Keep of a Python Preview reviews what the script declares; RPKI objects change in the script."""
 
     def test_a_roa_added_in_a_python_preview_is_live_but_not_offered_by_keep(self) -> None:
-        self._launch_with("multi", LabChild.launch)
+        self._real_labs("multi")
 
         async def exercise(client: httpx2.AsyncClient) -> None:
             drafted = (await client.post("/api/authoring/drafts", json={})).json()

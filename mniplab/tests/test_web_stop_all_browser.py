@@ -1,8 +1,12 @@
 """Class Overview bulk Stop confirms a fixed set and reports partial failures."""
 
+import asyncio
+from typing import Any
+
 import pytest
 
-from mniplab.tests.browser import Page, expect, choose_account_item
+from mniplab.tests.browser import Page, expect, choose_account_item, run_async
+from mniplab.tests.fakes import fresh_registry_locks
 from mniplab.tests.test_web_multi_lab_browser import MultiLabBrowserCase
 from mniplab.webserver import registry
 from mniplab.webserver.auth import active_sessions, create_session
@@ -130,3 +134,37 @@ class StopAllLabsTests(MultiLabBrowserCase):
         delayed[0].fulfill(json={"status": "stopped"})
         page.wait_for_timeout(100)  # Observe any next request from the old operation.
         self.assertIsNotNone(registry.lab_service.get(second))
+
+
+class LiveServerLockTests(MultiLabBrowserCase):
+    """A lock another server's event loop once waited on does not reach this server."""
+
+    stale_locks: list[Any]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.stale_locks = fresh_registry_locks()
+        for patcher in cls.stale_locks:
+            patcher.start()
+            run_async(cls.wait_on(getattr(patcher.getter(), patcher.attribute)))
+        super().setUpClass()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        super().tearDownClass()
+        for patcher in reversed(cls.stale_locks):
+            patcher.stop()
+
+    @staticmethod
+    async def wait_on(lock: asyncio.Lock) -> None:
+        """Make one task wait for the lock, which binds it to this event loop."""
+        async with lock:
+            waiter = asyncio.create_task(lock.acquire())
+            await asyncio.sleep(0)
+        await waiter
+        lock.release()
+
+    def test_registry_locks_can_be_waited_on_from_a_new_event_loop(self) -> None:
+        for patcher in self.stale_locks:
+            with self.subTest(lock=patcher.attribute):
+                run_async(self.wait_on(getattr(patcher.getter(), patcher.attribute)))

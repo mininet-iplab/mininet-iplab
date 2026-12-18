@@ -11,6 +11,7 @@ being built, naming the Node, the value and the line to write instead.
 
 from __future__ import annotations
 
+import shutil
 import unittest
 
 import pytest
@@ -19,6 +20,7 @@ from mininet.topo import Topo
 
 from mniplab import mnIPLab
 from mniplab.errors import ConfigurationError, LinkError
+from mniplab.lab_path import lab_dir_for
 from mniplab.tests.labs import unstarted_lab
 
 
@@ -65,8 +67,10 @@ class NodeLevelAddressRefusalTests(unittest.TestCase):
     def test_a_topo_host_with_an_address_is_refused(self) -> None:
         topo = Topo()
         topo.addHost('h1', ip='10.9.9.9/24')
+        # The refusal comes after the Lab has claimed its key and made its directory.
+        self.addCleanup(shutil.rmtree, lab_dir_for('adtopo'), ignore_errors=True)
         with self.assertRaises(ConfigurationError) as ctx:
-            mnIPLab(topo=topo, controller=None)
+            mnIPLab(topo=topo, controller=None, lab_key='adtopo')
 
         self.assertIn("h1: ip='10.9.9.9/24'", str(ctx.exception))
 

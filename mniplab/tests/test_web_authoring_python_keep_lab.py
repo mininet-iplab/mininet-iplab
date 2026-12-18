@@ -6,20 +6,19 @@ import subprocess
 import httpx2
 import pytest
 
-from mniplab.labprocess import LabChild
 from mniplab.tests.labs import REPO_ROOT
-from mniplab.tests.authoring_fixtures import AuthoringAPIFixture
+from mniplab.tests.authoring_fixtures import RealLabAuthoringFixture
 from mniplab.webserver import registry
 
 
 @pytest.mark.integration
-class PythonKeepLabTests(AuthoringAPIFixture):
+class PythonKeepLabTests(RealLabAuthoringFixture):
     """Keep fills an empty script-named Seed using the running Lab's FRR text."""
 
     fake_running_configs = False
 
     def test_upload_empty_seed_vtysh_keep_and_fresh_preview(self) -> None:
-        self._launch_with("multi", LabChild.launch)
+        self._real_labs("multi")
         source = (
             "from mniplab import mnIPLab\n"
             "def build_network():\n"
@@ -122,7 +121,7 @@ class PythonKeepLabTests(AuthoringAPIFixture):
 
     def test_exact_copy_empty_start_seed_revision_and_explicit_group_reset(self) -> None:
         """A new exercise preserves student work until an explicit stopped-Lab reset."""
-        self._launch_with("multi", LabChild.launch)
+        self._real_labs("multi")
 
         async def exercise(client: httpx2.AsyncClient) -> None:
             async def call(method: str, path: str, body: dict | None = None) -> dict:
