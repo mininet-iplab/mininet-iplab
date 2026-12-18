@@ -3,10 +3,14 @@
 import os
 import shutil
 import time
-from typing import Any, Callable, List, Tuple, Optional
+from typing import TYPE_CHECKING, Any, Callable, List, Tuple, Optional
 from mininet.log import info
 from mniplab.logging import get_logger
 from mniplab.rpki.service import rpki_ca_services
+
+if TYPE_CHECKING:
+    from mininet.net import Mininet
+    from mininet.node import Node
 
 logger = get_logger(__name__)
 
@@ -37,7 +41,7 @@ def remove_stale_directory(path: str) -> bool:
     return False
 
 
-def is_hidden(node) -> bool:
+def is_hidden(node: 'Node') -> bool:
     """Return True if *node* is marked as hidden from CLI and Web UI.
 
     The ``hidden`` attribute is the convention used throughout mnIPLab to
@@ -139,7 +143,7 @@ def _should_skip_address(addr: str, ipv6: bool) -> bool:
         return addr == '127.0.0.1'
 
 
-def _collect_node_addresses(node, ipv6: bool) -> List[Tuple[str, str, str]]:
+def _collect_node_addresses(node: 'Node', ipv6: bool) -> List[Tuple[str, str, str]]:
     """Collect addresses for a single node.
     
     Args:
@@ -173,7 +177,7 @@ def _collect_node_addresses(node, ipv6: bool) -> List[Tuple[str, str, str]]:
     return addresses
 
 
-def collect_ip_entries(mininet_net, ipv6: bool = False) -> List[Tuple[str, str, str]]:
+def collect_ip_entries(mininet_net: 'Mininet', ipv6: bool = False) -> List[Tuple[str, str, str]]:
     """Collect (node_name, intf_name, ip) tuples for all IPv4 or IPv6 interfaces.
     
     This function queries all addresses on each node, including those added
@@ -278,7 +282,7 @@ def ensure_directory(path: str, mode: int = 0o755, silent: bool = False) -> bool
         raise
 
 
-def disable_icmp_rate_limiting(node) -> None:
+def disable_icmp_rate_limiting(node: 'Node') -> None:
     """Disable ICMP rate limiting on a node.
     
     Allows ICMP packets (ping, traceroute) to flow freely without rate limiting,

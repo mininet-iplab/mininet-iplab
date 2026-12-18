@@ -779,7 +779,7 @@ async def review_authoring_keep(
     repository = authoring_repository()
     lab = registry.lab_service.lab_of(user["username"])
     preview_key = lab.key if lab is not None and lab.example == f"preview-{draft_id}" else None
-    handle = lab.handle if preview_key is not None else None
+    handle = lab.handle if lab is not None and preview_key is not None else None
     loop = asyncio.get_running_loop()
     try:
         return await loop.run_in_executor(
@@ -806,7 +806,7 @@ async def apply_authoring_keep(
     repository = authoring_repository()
     lab = registry.lab_service.lab_of(user["username"])
     preview_key = lab.key if lab is not None and lab.example == f"preview-{draft_id}" else None
-    handle = lab.handle if preview_key is not None else None
+    handle = lab.handle if lab is not None and preview_key is not None else None
     loop = asyncio.get_running_loop()
     try:
         saved = await loop.run_in_executor(

@@ -43,7 +43,7 @@ class PythonKeepLabTests(RealLabAuthoringFixture):
                 )
                 self.assertEqual(started.status_code, 200, started.text)
                 key = started.json()["key"]
-                lab = registry.lab_service.get(key)
+                lab = registry.lab(key)
                 before = lab.handle.get_running_config("r1")
                 self.assertNotIn("router ospf", before)
                 attachment = lab.handle.node_attachment("r1")
@@ -105,7 +105,7 @@ class PythonKeepLabTests(RealLabAuthoringFixture):
                 self.assertEqual(fresh.status_code, 200, fresh.text)
                 key = fresh.json()["key"]
                 self.assertTrue(fresh.json()["preview_valid"])
-                running = registry.lab_service.get(key).handle.get_running_config("r1")
+                running = registry.lab(key).handle.get_running_config("r1")
                 self.assertIn("ospf router-id 192.0.2.9", running)
                 # The kept Seed lives in the draft's package, never in the checkout.
                 self.assertFalse(os.path.exists(os.path.join(REPO_ROOT, "frr-config", "lesson")))
@@ -130,7 +130,7 @@ class PythonKeepLabTests(RealLabAuthoringFixture):
                 return response.json()
 
             def configure(key: str, *commands: str) -> str:
-                attachment = registry.lab_service.get(key).handle.node_attachment("r1")
+                attachment = registry.lab(key).handle.node_attachment("r1")
                 args = ["mnexec", "-a", str(attachment.pid), "vtysh"]
                 for command in commands:
                     args.extend(["-c", command])

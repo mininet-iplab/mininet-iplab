@@ -73,7 +73,7 @@ class FRRConfigBuilder(ConfigBuilder):
     AUTHORED_FILE = 'frr.conf'
 
     def setup_config_dir(self, router_name: str, config_dir: str,
-                         reset: bool = False, **kwargs) -> None:
+                         reset: bool = False, **kwargs: Any) -> None:
         """Render a Router's FRR files into its configuration directory.
 
         The tool owns every file but ``frr.conf``: ``daemons``, ``vtysh.conf``

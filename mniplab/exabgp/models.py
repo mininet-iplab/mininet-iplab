@@ -50,7 +50,7 @@ class BGPNeighbor:
     routes: Optional[List['BGPRoute']] = field(default_factory=list)
     address_family: Optional[str] = None
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Auto-detect address family from peer address if not specified."""
         if self.address_family is None:
             # Auto-detect based on presence of colon (simple IPv6 detection)

@@ -7,7 +7,7 @@ import threading
 import logging
 from pathlib import Path
 from types import FrameType
-from typing import Any, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, Request, Response
 from fastapi.responses import JSONResponse
@@ -144,7 +144,7 @@ def create_app() -> FastAPI:
     
     # Security headers middleware
     class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-        async def dispatch(self, request: Request, call_next) -> Response:
+        async def dispatch(self, request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
             response = await call_next(request)
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["X-Frame-Options"] = "DENY"
@@ -315,19 +315,19 @@ def create_app() -> FastAPI:
         return {"ready": False, "reason": "no lab running"}
 
     @app.websocket("/ws/labs")
-    async def websocket_labs(websocket: WebSocket):
+    async def websocket_labs(websocket: WebSocket) -> None:
         await handle_labs_websocket(websocket)
 
     # A Lab's feed: its Topology and Service updates
     @app.websocket("/ws/labs/{key}/topology")
-    async def websocket_topology(websocket: WebSocket, key: str):
+    async def websocket_topology(websocket: WebSocket, key: str) -> None:
         await handle_topology_websocket(websocket, key)
 
     # WebSocket endpoint delivering a Terminal on a Lab's Node
     @app.websocket("/ws/labs/{key}/terminal")
     async def websocket_terminal(
         websocket: WebSocket, key: str, node: str, terminal: Optional[str] = None
-    ):
+    ) -> None:
         await handle_terminal_websocket(websocket, key, node, terminal)
 
     # WebSocket endpoint delivering a Packet Capture on a Node's Interface
@@ -345,7 +345,7 @@ def create_app() -> FastAPI:
 
     # WebSocket endpoint delivering the Lab Prompt
     @app.websocket("/ws/labs/{key}/prompt")
-    async def websocket_prompt(websocket: WebSocket, key: str):
+    async def websocket_prompt(websocket: WebSocket, key: str) -> None:
         await handle_prompt_websocket(websocket, key)
     
     # Serve static files
@@ -355,7 +355,7 @@ def create_app() -> FastAPI:
     
     # Root and terminal HTML pages
     @app.get("/", response_class=HTMLResponse)
-    async def index():
+    async def index() -> Response:
         """Serve topology visualization page."""
         index_file = static_dir / "index.html"
         if index_file.exists():
@@ -363,7 +363,7 @@ def create_app() -> FastAPI:
         return HTMLResponse("<h1>Mininet-IPLab</h1><p>Web UI starting...</p>")
     
     @app.get("/terminal", response_class=HTMLResponse)
-    async def terminal():
+    async def terminal() -> Response:
         """Serve terminal page."""
         terminal_file = static_dir / "terminal.html"
         if terminal_file.exists():
@@ -371,7 +371,7 @@ def create_app() -> FastAPI:
         return HTMLResponse("<h1>Terminal</h1><p>Loading...</p>")
 
     @app.get("/guide", response_class=HTMLResponse)
-    async def guide():
+    async def guide() -> Response:
         """Serve the lab guide viewer page."""
         guide_file = static_dir / "guide.html"
         if guide_file.exists():
@@ -407,7 +407,7 @@ def create_app() -> FastAPI:
         return HTMLResponse("<h1>Lab authoring is unavailable</h1>", status_code=503)
 
     @app.get("/labs/{key}", response_class=HTMLResponse)
-    async def lab_page(key: str):
+    async def lab_page(key: str) -> Response:
         """Serve the same app shell as ``/``, addressed by a Lab key.
 
         The URL is the binding (see ``SessionRegistry``): a link an
@@ -620,7 +620,7 @@ def start_server(
         info("*** Web server started in background\n")
 
 
-def stop_server():
+def stop_server() -> None:
     """Stop the web server gracefully (synchronous wrapper for CLI).
     
     This schedules the async shutdown in the server's event loop and waits for completion.
@@ -666,7 +666,7 @@ def _clear_server_state() -> None:
     _server_socket = None
 
 
-async def _shutdown_in_server_loop():
+async def _shutdown_in_server_loop() -> None:
     """Async shutdown routine that runs in the server's event loop."""
     await registry.stop_all()
 

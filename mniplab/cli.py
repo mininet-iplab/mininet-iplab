@@ -20,6 +20,7 @@ from mniplab.runner import (
 )
 
 if TYPE_CHECKING:
+    from mininet.link import Link
     from mininet.net import Mininet
     from mininet.node import Node
 
@@ -129,7 +130,7 @@ def get_node_from_net(net: 'Mininet', node_name: str) -> Optional['Node']:
         return None
 
 
-def find_link_between_nodes(net: 'Mininet', node1: 'Node', node2: 'Node'):
+def find_link_between_nodes(net: 'Mininet', node1: 'Node', node2: 'Node') -> Optional['Link']:
     """Find a link connecting two nodes.
     
     Returns:
@@ -459,7 +460,7 @@ class mnIPLabCLI(CLI):
         except (ValueError, TypeError) as e:
             info(f'Failed to set log level: {e}\n')
 
-    def _visible_nodes(self):
+    def _visible_nodes(self) -> List['Node']:
         """Return nodes that are not marked as hidden."""
         from mniplab.utils import is_hidden
         return [node for node in self.mn.values() if not is_hidden(node)]

@@ -57,7 +57,7 @@ class SessionRegistry:
     binding, and nothing here has a "current Lab".
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.lab_service = LabLifecycleService()
         self.lab_service.on_lab_exited = self._on_lab_exited
         # The Groups that can log in and what each may start.
@@ -71,7 +71,7 @@ class SessionRegistry:
         # Every Packet Capture, shared by whoever watches its Interface.
         self.capture_service = CaptureService()
         # Reads a translating Router's connection tracking table.
-        self.nat_table_reader = NATTableReader()
+        self.nat_table_reader: Any = NATTableReader()
         # The manager's feed: which Lab is alive, for every signed-in
         # browser, each told about the Lab it may see.
         self._status_subscribers: Dict[WebSocket, Tuple[Optional[str], Optional[str]]] = {}
@@ -118,15 +118,15 @@ class SessionRegistry:
         return self.lab_service.cap
 
     @property
-    def lab_example(self):
+    def lab_example(self) -> Optional[str]:
         return self.lab_service.lab_example
 
     @property
-    def lab_started_at(self):
+    def lab_started_at(self) -> Optional[float]:
         return self.lab_service.lab_started_at
 
     @property
-    def lab_lock(self):
+    def lab_lock(self) -> asyncio.Lock:
         return self.lab_service.lab_lock
 
     def lab(self, key: str) -> RunningLab:

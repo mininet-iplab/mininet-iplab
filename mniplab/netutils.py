@@ -227,7 +227,7 @@ class NetworkTestService:
         return tc_params
 
     @staticmethod
-    def configure_link(lab, node1: str, node2: str,
+    def configure_link(lab: 'mnIPLab', node1: str, node2: str,
                        delay: Optional[str] = None,
                        jitter: Optional[str] = None,
                        loss: Optional[str] = None,
@@ -354,7 +354,7 @@ class NetworkTestService:
     # --- Ping / Traceroute / Iperf -----------------------------------------
 
     @staticmethod
-    def _resolve_destination(lab, destination: str, ipv6: bool = False) -> str:
+    def _resolve_destination(lab: 'mnIPLab', destination: str, ipv6: bool = False) -> str:
         """Turn a destination that is a Node's name into that Node's address.
 
         Network Tools never relies on the Lab's hosts file. A destination that
@@ -391,7 +391,7 @@ class NetworkTestService:
         return address
 
     @staticmethod
-    def run_ping(lab, source: str, destination: str, count: int = 4, ipv6: bool = False) -> dict:
+    def run_ping(lab: 'mnIPLab', source: str, destination: str, count: int = 4, ipv6: bool = False) -> dict:
         target = NetworkTestService.resolve_test_target(lab, source, destination, ipv6=ipv6)
         src = lab.get(source)
         family = '-6 ' if ipv6 else ''
@@ -399,7 +399,7 @@ class NetworkTestService:
         return {"success": True, "output": result}
 
     @staticmethod
-    def run_traceroute(lab, source: str, destination: str, ipv6: bool = False,
+    def run_traceroute(lab: 'mnIPLab', source: str, destination: str, ipv6: bool = False,
                        resolve: bool = False) -> dict:
         target = NetworkTestService.resolve_test_target(lab, source, destination, ipv6=ipv6)
         src = lab.get(source)
@@ -411,7 +411,7 @@ class NetworkTestService:
         return {"success": True, "output": result}
 
     @staticmethod
-    def run_iperf(lab, server: str, client: str) -> dict:
+    def run_iperf(lab: 'mnIPLab', server: str, client: str) -> dict:
         srv = lab.get(server)
         cli = lab.get(client)
         if not srv or not cli:
@@ -428,7 +428,7 @@ class NetworkTestService:
             return {"success": False, "detail": f"Iperf test failed: {str(e)}"}
 
     @staticmethod
-    def run_iperf3(lab, server: str, client: str, seconds: int = 10,
+    def run_iperf3(lab: 'mnIPLab', server: str, client: str, seconds: int = 10,
                    protocol: str = 'tcp', json_output: bool = False) -> dict:
         srv = lab.get(server)
         cli = lab.get(client)
@@ -497,7 +497,7 @@ class RoutingQueryService:
     """Queries FRR routing state from router nodes."""
 
     @staticmethod
-    def get_node_routes(lab, node_name: str, ip_version: Optional[str] = None) -> dict:
+    def get_node_routes(lab: 'mnIPLab', node_name: str, ip_version: Optional[str] = None) -> dict:
         node = lab.get(node_name)
         if not node:
             raise ValueError(f"Node not found: {node_name}")
@@ -518,7 +518,7 @@ class RoutingQueryService:
         return {"success": True, "output": output}
 
     @staticmethod
-    def get_node_ospf(lab, node_name: str) -> dict:
+    def get_node_ospf(lab: 'mnIPLab', node_name: str) -> dict:
         neighbors = RoutingQueryService.run_vtysh(lab, node_name, "show ip ospf neighbor")
         routes = RoutingQueryService.run_vtysh(lab, node_name, "show ip ospf route")
         output = "--- OSPF Neighbors ---\n"
@@ -527,7 +527,7 @@ class RoutingQueryService:
         return {"success": True, "output": output}
 
     @staticmethod
-    def get_node_bgp(lab, node_name: str) -> dict:
+    def get_node_bgp(lab: 'mnIPLab', node_name: str) -> dict:
         summary = RoutingQueryService.run_vtysh(lab, node_name, "show bgp summary")
         routes = RoutingQueryService.run_vtysh(lab, node_name, "show bgp")
         output = "--- BGP Summary ---\n"
@@ -536,7 +536,7 @@ class RoutingQueryService:
         return {"success": True, "output": output}
 
     @staticmethod
-    def run_vtysh(lab, node_name: str, command: str) -> dict:
+    def run_vtysh(lab: 'mnIPLab', node_name: str, command: str) -> dict:
         node = lab.get(node_name)
         if not node:
             raise ValueError(f"Node not found: {node_name}")

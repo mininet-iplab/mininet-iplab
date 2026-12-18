@@ -12,6 +12,7 @@ import shlex
 from typing import Any, List, Optional, Union
 
 from mininet.log import info
+from mininet.link import Intf
 from mininet.node import Node
 from mniplab.kernel import acquire_ip_forward_lease, ip_forward_holder, release_ip_forward_lease
 from mniplab.logging import get_logger
@@ -139,7 +140,7 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
         """
         return f'iptables -t {table} -{action} {chain} {rule}'
 
-    def _add_masquerade_rule(self, node, intf_name: str) -> None:
+    def _add_masquerade_rule(self, node: Node, intf_name: str) -> None:
         """Add masquerade rule to node's outbound interface.
         
         Args:
@@ -204,7 +205,7 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
 
         node.cmd(self._build_iptables_cmd('D', table, chain, rule))
 
-    def _remove_masquerade_rule(self, node, intf_name: str) -> None:
+    def _remove_masquerade_rule(self, node: Node, intf_name: str) -> None:
         """Remove masquerade rule from node's outbound interface (idempotent).
 
         Args:
@@ -360,7 +361,7 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
         release_ip_forward_lease(self._ip_forward_holder)
         self._ip_forward_holder = None
 
-    def _discover_peer(self, local_intf) -> None:
+    def _discover_peer(self, local_intf: Intf) -> None:
         """Discover peer node through the link.
         
         Args:
@@ -431,7 +432,7 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
             logger.debug('%s: NAT masquerade rules removed (mark=%d)', self.name, self._mark)
 
     def __init__(self, name: str, subnet: Optional[str] = None, peer_default_gw: bool = True,
-                 mark: Optional[int] = None, lab_key: Optional[str] = None, **params):
+                 mark: Optional[int] = None, lab_key: Optional[str] = None, **params: Any) -> None:
         self.nat_subnet = subnet
         self._peer_default_gw: bool = peer_default_gw
         self._mark: int = mark if mark is not None else self._alloc_mark()
@@ -447,7 +448,7 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
         params.setdefault('inNamespace', False)
         super().__init__(name, **params)
 
-    def config(self, **params):
+    def config(self, **params: Any) -> None:
         """Configure two-stage masquerade NAT rules (see class docstring for architecture detail).
 
         Called automatically by Mininet during net.start().
@@ -469,7 +470,7 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
         self._configure_stage1_masquerade()
         self._configure_stage2_masquerade()
 
-    def cleanup_rules(self):
+    def cleanup_rules(self) -> None:
         """Clean up iptables rules without terminating the node.
         
         This allows cleanup of rules on downstream/peer nodes while they
@@ -483,7 +484,7 @@ class MasqueradeNAT(BinarySafeShellMixin, Node):
         self._remove_stage2_masquerade()
         self._restore_ip_forwarding()
 
-    def terminate(self):
+    def terminate(self) -> None:
         """Remove iptables rules and restore original ip_forward state."""
         # Clean up rules if not already done
         if not self._terminated:
@@ -529,7 +530,7 @@ class TransitNAT(MasqueradeNAT):
         **params: Additional parameters forwarded to :class:`MasqueradeNAT`.
     """
 
-    def __init__(self, name: str, downstream: Optional[Union[object, List]] = None, subnet: Optional[str] = None, **params):
+    def __init__(self, name: str, downstream: Optional[Union[object, List]] = None, subnet: Optional[str] = None, **params: Any) -> None:
         if downstream is None:
             self._downstreams = []
         elif isinstance(downstream, list):
@@ -540,7 +541,7 @@ class TransitNAT(MasqueradeNAT):
         self._downstream_states: list = []
         super().__init__(name, subnet=subnet, **params)
 
-    def _configure_downstream(self, downstream_node) -> None:
+    def _configure_downstream(self, downstream_node: Node) -> None:
         """Install Stage-0 rules for one downstream node."""
         assert self._peer_node is not None
         # Walk the ExaBGP peer's interfaces to find the link facing this downstream.
@@ -600,7 +601,7 @@ class TransitNAT(MasqueradeNAT):
         })
         logger.debug('%s: Stage-0 transit configured on %s (intf=%s, gw=%s)', self.name, downstream_node.name, downstream_to_peer_intf.name, peer_to_downstream_ip)
 
-    def config(self, **params):
+    def config(self, **params: Any) -> None:
         """Configure all transit stages.
 
         Calls :meth:`MasqueradeNAT.config` first (stages 1+2 and ExaBGP peer
@@ -621,7 +622,7 @@ class TransitNAT(MasqueradeNAT):
         for downstream_node in self._downstreams:
             self._configure_downstream(downstream_node)
 
-    def cleanup_rules(self):
+    def cleanup_rules(self) -> None:
         """Clean up Stage-0 iptables rules without terminating the node (idempotent).
         
         This allows cleanup of rules on downstream nodes while they are
@@ -654,7 +655,7 @@ class TransitNAT(MasqueradeNAT):
         # Call parent to clean up Stage-1 and Stage-2
         super().cleanup_rules()
 
-    def terminate(self):
+    def terminate(self) -> None:
         """Remove Stage-0 transit rules then delegate to super()."""
         # Clean up rules if not already done
         if not self._terminated:

@@ -1206,7 +1206,7 @@ class mnIPLab(LabPathResolverMixin, Mininet):
         node.params['hidden'] = True
         return node
 
-    def addTransit(self, name: str, downstream=None, subnet: Optional[str] = None, **params: Any) -> Node:
+    def addTransit(self, name: str, downstream: Any = None, subnet: Optional[str] = None, **params: Any) -> Node:
         """Add a transit Internet Gateway for ExaBGP-mediated internet paths.
 
         Creates a :class:`~mniplab.nodelib.TransitNAT` node that handles the

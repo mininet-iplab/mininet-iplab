@@ -50,7 +50,7 @@ pytest -m unit
 
 ### Python Code
 
-- **Type hints**: Use type hints for all function parameters and return types (Python 3.11+, the version the lab image runs)
+- **Type hints**: Use type hints for all function parameters and return types (Python 3.11+, the version the lab image runs); CI enforces it on `mniplab/` (tests excluded) with `mypy --disallow-untyped-defs`
   ```python
   def addRouter(self, name: str, proto: Optional[str] = None, frr_dir: Optional[str] = None) -> FRRouter:
       """Router documentation."""
@@ -85,6 +85,7 @@ pytest -m unit
 - **Type checking**: Run `mypy` for static type analysis:
   ```bash
   mypy mniplab/ --ignore-missing-imports
+  mypy mniplab/ --ignore-missing-imports --disallow-untyped-defs --exclude mniplab/tests
   ```
 
 ### Naming Conventions
@@ -234,6 +235,7 @@ Prevents orphaned xterm processes.
    ```bash
    pylint mniplab/ --disable=all --enable=E,F
    mypy mniplab/ --ignore-missing-imports
+   mypy mniplab/ --ignore-missing-imports --disallow-untyped-defs --exclude mniplab/tests
    pytest -m unit
    ```
 4. **Verify manually or with integration tests** using at least one example lab if the environment supports it:

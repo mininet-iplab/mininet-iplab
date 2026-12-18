@@ -73,6 +73,9 @@ jobs:
         run: |
           docker compose run -T --rm mniplab \
             mypy mniplab/ --ignore-missing-imports
+          docker compose run -T --rm mniplab \
+            mypy mniplab/ --ignore-missing-imports --disallow-untyped-defs \
+              --exclude mniplab/tests
 
       - name: Run unit suite inside the lab image
         run: docker compose run -T --rm mniplab pytest -m unit -rs

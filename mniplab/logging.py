@@ -21,7 +21,7 @@ Environment Variables:
 import logging
 import sys
 import os
-from typing import Optional, Union
+from typing import List, Optional, Union
 from logging.handlers import RotatingFileHandler
 
 # Default log format
@@ -71,11 +71,11 @@ class MnIPLabLogger:
         _handlers: List of handlers attached to root logger
     """
     
-    def __init__(self):
+    def __init__(self) -> None:
         """Initialize the logger manager."""
         self.root_logger = logging.getLogger('mniplab')
         self._initialized = False
-        self._handlers = []
+        self._handlers: List[logging.Handler] = []
     
     def setup(
         self,

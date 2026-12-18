@@ -36,7 +36,7 @@ class PythonRPKIKeepLabTests(RealLabAuthoringFixture):
                                             json={"revision": draft["revision"]})
                 self.assertEqual(started.status_code, 200, started.text)
                 key = started.json()["key"]
-                handle = registry.lab_service.get(key).handle
+                handle = registry.lab(key).handle
                 added = {"prefix": "10.3.0.0/24", "max_length": 24, "origin": 65003}
                 handle.add_rpki_roa("ca", 65003, added)
                 self.assertIn(added["prefix"], [

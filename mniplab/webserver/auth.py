@@ -65,7 +65,7 @@ class RateLimiter:
         self.record(key)
         return True
     
-    def reset(self, key: str):
+    def reset(self, key: str) -> None:
         """Reset rate limit for a specific key."""
         if key in self.attempts:
             del self.attempts[key]
@@ -620,7 +620,7 @@ async def get_current_user_with_role(session: Optional[str] = Cookie(None)) -> d
     return {"username": data["username"], "role": data["role"]}
 
 
-def require_role(*allowed_roles: str):
+def require_role(*allowed_roles: str) -> Callable[..., dict]:
     """Factory returning a FastAPI dependency that enforces role-based access."""
     def checker(user: dict = Depends(get_current_user_with_role)) -> dict:
         if user["role"] not in allowed_roles:

@@ -392,14 +392,14 @@ class RealClassroomJourneyTests(ClassroomJourney):
         self.assertIn("192.168.1.0/24", routes["output"])
         self.assertNotIn("192.168.2.0/24", routes["output"])
         self.assertNotIn("ip route 192.168.2.0/24",
-                         registry.lab_service.get(key).handle.get_running_config("r1"))
-        attachment = registry.lab_service.get(key).handle.node_attachment("r1")
+                         registry.lab(key).handle.get_running_config("r1"))
+        attachment = registry.lab(key).handle.node_attachment("r1")
         edited = subprocess.run(["mnexec", "-a", str(attachment.pid), "vtysh", "-c",
                                  "configure terminal", "-c", "ip route 192.168.2.0/24 10.10.1.2"],
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(edited.returncode, 0, edited.stdout + edited.stderr)
         self.assertIn("ip route 192.168.2.0/24 10.10.1.2",
-                      registry.lab_service.get(key).handle.get_running_config("r1"))
+                      registry.lab(key).handle.get_running_config("r1"))
         refused = learner.request.get(f"{self.base_url}/api/authoring/drafts")
         self.assertEqual(refused.status, 403)
         instructor.screenshot(path="/tmp/authoring14-empty-copy-published.png", full_page=True)

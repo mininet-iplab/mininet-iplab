@@ -349,7 +349,7 @@ class ContainerHost(mnIPLabHost):
             return
         super().sendCmd(*args, **kwargs)
 
-    def popen(self, *args: Any, **kwargs: Any):
+    def popen(self, *args: Any, **kwargs: Any) -> Any:
         if not self._is_container_running():
             error(f"ERROR: Can't connect to container '{self.container_name}' "
                   f"for host '{self.name}'\n")
