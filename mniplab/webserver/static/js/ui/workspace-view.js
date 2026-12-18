@@ -23,15 +23,18 @@ export function syncWorkspaceView() {
     const button = document.getElementById('workspace-monitor-btn');
     const instructor = appState.currentUserRole === 'instructor';
     const overview = classOverviewShown();
-    document.getElementById('status').hidden = overview;
+    const crossConnects = crossConnectsPageShown();
+    const classWide = overview || crossConnects;
+    document.getElementById('status').hidden = classWide;
     document.getElementById('classroom-status').hidden = !overview;
-    if (!instructor || overview) closeWorkspaceMonitor();
-    if (button) button.hidden = !instructor || overview;
+    if (!instructor || classWide) closeWorkspaceMonitor();
+    if (button) button.hidden = !instructor || classWide;
     const group = document.querySelector('#lab-tabstrip [aria-selected="true"]')?.dataset.labGroup;
     const title = document.getElementById('workspace-title');
     if (title) title.textContent = overview ? 'Class Overview'
+        : crossConnects ? 'Cross-connects'
         : group ? `Labs / ${group}` : 'Labs';
-    syncLabCrumb(overview);
+    syncLabCrumb(classWide);
     const scope = document.getElementById('monitor-scope');
     if (scope) scope.textContent = appState.labMode === 'multi'
         ? `Group ${group || appState.currentGroup} · Sessions and Terminals of this Lab`
@@ -39,15 +42,16 @@ export function syncWorkspaceView() {
 }
 
 // While a Lab runs its name is the breadcrumb's last step and carries the
-// current-page marker; with no Lab (or on the Class Overview) the page title
-// does. The Lab name element keeps the text and the example id other code reads.
-export function syncLabCrumb(overview = classOverviewShown()) {
+// current-page marker; with no Lab (or on a class-wide page such as the Class
+// Overview) the page title does. The Lab name element keeps the text and the
+// example id other code reads.
+export function syncLabCrumb(classWide = classWideShown()) {
     const name = document.getElementById('lab-name');
     const crumb = document.getElementById('lab-crumb');
     const separator = document.getElementById('lab-crumb-separator');
     const title = document.getElementById('workspace-title')?.closest('li');
     if (!name || !crumb || !separator || !title) return;
-    const running = !overview && !!appState.labKey && !!name.dataset.example;
+    const running = !classWide && !!appState.labKey && !!name.dataset.example;
     crumb.hidden = separator.hidden = !running;
     if (running) {
         title.removeAttribute('aria-current');
@@ -62,6 +66,17 @@ export function syncLabCrumb(overview = classOverviewShown()) {
 export function classOverviewShown() {
     return appState.labMode === 'multi' && appState.currentUserRole === 'instructor'
         && document.getElementById('lab-tab-overview')?.getAttribute('aria-selected') === 'true';
+}
+
+/** Whether an Instructor of a multi-Lab server is on the Cross-connects tab. */
+export function crossConnectsPageShown() {
+    return appState.labMode === 'multi' && appState.currentUserRole === 'instructor'
+        && document.getElementById('lab-tab-cross-connects')?.getAttribute('aria-selected') === 'true';
+}
+
+/** Whether an Instructor of a multi-Lab server is on a page that is not a Lab: the Overview or the Cross-connects page. */
+export function classWideShown() {
+    return classOverviewShown() || crossConnectsPageShown();
 }
 
 function setMonitoring(open, focus = true) {

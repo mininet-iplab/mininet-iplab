@@ -16,6 +16,8 @@ import pytest
 from mniplab.tests.browser import LiveServerCase, Locator, Page, expect
 from mniplab.webserver import registry
 from mniplab.webserver.config import settings
+from mniplab.crossconnect.values import FarEnd, Mtu, UplinkKind, Vni
+from mniplab.webserver.cross_connect import Uplink
 from mniplab.webserver.logins import LoginStore
 from mniplab.webserver.server_settings import LIMITS, SettingsStore
 
@@ -35,8 +37,11 @@ class ServerSettingsBrowserTests(LiveServerCase):
         self.store_path = os.path.join(tmp.name, "settings.json")
         for limit in LIMITS:
             self.addCleanup(setattr, settings, limit.name, getattr(settings, limit.name))
+        self.addCleanup(setattr, settings, "uplink_address", settings.uplink_address)
         previous = registry.settings_store
-        registry.settings_store = SettingsStore(self.store_path, settings)
+        registry.settings_store = SettingsStore(
+            self.store_path, settings, lambda: list(registry.cross_connects.uplinks),
+        )
         self.addCleanup(setattr, registry, "settings_store", previous)
         self.logins_path = os.path.join(tmp.name, "accounts.json")
         self.addCleanup(settings.use_login_store, settings.login_store)
@@ -67,6 +72,20 @@ class ServerSettingsBrowserTests(LiveServerCase):
         expect(tab).to_have_attribute("aria-selected", "true")
         expect(dialog.get_by_role("tabpanel", name="Limits")).to_be_hidden()
         return dialog.get_by_role("tabpanel", name=re.compile(f"^{name}"))
+
+    def open_network_tab(self, page: Page) -> Locator:
+        """Move from the Limits tab to the Network tab by keyboard, past Accounts; return its panel."""
+        dialog = page.get_by_role("dialog", name="Server settings")
+        limits = dialog.get_by_role("tab", name="Limits", exact=True)
+        expect(limits).to_have_attribute("aria-selected", "true")
+        limits.focus()
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowRight")
+        tab = dialog.get_by_role("tab", name="Network", exact=True)
+        expect(tab).to_be_focused()
+        expect(tab).to_have_attribute("aria-selected", "true")
+        expect(dialog.get_by_role("tabpanel", name="Limits")).to_be_hidden()
+        return dialog.get_by_role("tabpanel", name="Network")
 
     def test_the_instructor_saves_a_limit_by_keyboard_and_it_applies_at_once(self) -> None:
         with self.signed_in_page(role="instructor", wait_for_topology=False) as page:
@@ -391,3 +410,92 @@ class ServerSettingsBrowserTests(LiveServerCase):
             menu = page.get_by_role("menu")
             expect(menu.get_by_role("menuitem", name="Log out")).to_be_visible()
             expect(menu.get_by_role("menuitem", name="Server settings")).to_have_count(0)
+
+    def test_the_network_tab_saves_the_uplink_address_and_keeps_it_across_a_reopen(self) -> None:
+        with self.signed_in_page(role="instructor", wait_for_topology=False) as page:
+            self.open_dialog(page)
+            network = self.open_network_tab(page)
+            field = network.get_by_label("Uplink address", exact=True)
+            expect(field).to_have_value("")
+            # The note behind the ⓘ says which address far ends send to and what to type behind a NAT, and lists this server's own.
+            expect(field).to_have_accessible_description(re.compile("far ends send VXLAN to"))
+            expect(field).to_have_accessible_description(re.compile("the address of the Host machine, not the server's own"))
+            expect(field).to_have_accessible_description(re.compile("This server's own addresses"))
+
+            field.fill("203.0.113.10")
+            network.get_by_role("button", name="Save", exact=True).click()
+            expect(network.get_by_role("status")).to_have_text(re.compile("^Saved"))
+            self.assertEqual(settings.uplink_address, "203.0.113.10")
+            with open(self.store_path, encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {"uplink_address": "203.0.113.10"})
+
+            page.keyboard.press("Escape")
+            expect(page.get_by_role("dialog", name="Server settings")).to_be_hidden()
+            self.open_dialog(page)
+            network = self.open_network_tab(page)
+            expect(network.get_by_label("Uplink address", exact=True)).to_have_value("203.0.113.10")
+
+    def test_the_uplink_address_info_toggle_opens_and_closes_its_note_by_keyboard(self) -> None:
+        with self.signed_in_page(role="instructor", wait_for_topology=False) as page:
+            self.open_dialog(page)
+            network = self.open_network_tab(page)
+            toggle = network.get_by_role("button", name="About Uplink address", exact=True)
+            note = network.locator("#server-settings-uplink-address-note")
+            expect(note).to_be_hidden()
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+
+            toggle.focus()
+            page.keyboard.press("Enter")
+            expect(note).to_be_visible()
+            expect(note).to_contain_text("This server's own addresses")
+            expect(toggle).to_have_attribute("aria-expanded", "true")
+
+            page.keyboard.press("Space")
+            expect(note).to_be_hidden()
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+
+    def test_an_empty_uplink_address_saves_as_cleared(self) -> None:
+        with self.signed_in_page(role="instructor", wait_for_topology=False) as page:
+            self.open_dialog(page)
+            network = self.open_network_tab(page)
+            field = network.get_by_label("Uplink address", exact=True)
+            field.fill("203.0.113.10")
+            network.get_by_role("button", name="Save", exact=True).click()
+            expect(network.get_by_role("status")).to_have_text(re.compile("^Saved"))
+
+            field.fill("")
+            network.get_by_role("button", name="Save", exact=True).click()
+            expect(network.get_by_role("status")).to_have_text(re.compile("^Saved"))
+            with open(self.store_path, encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {})
+
+    def test_an_uplink_address_exported_where_the_server_started_is_shown_read_only(self) -> None:
+        with patch.dict(os.environ, {"MNIPLAB_UPLINK_ADDRESS": "198.51.100.9"}), \
+                patch.object(settings, "uplink_address", "198.51.100.9"), \
+                self.signed_in_page(role="instructor", wait_for_topology=False) as page:
+            self.open_dialog(page)
+            network = self.open_network_tab(page)
+            field = network.get_by_label("Uplink address", exact=True)
+            expect(field).to_have_value("198.51.100.9")
+            expect(field).to_have_attribute("readonly", "")
+            expect(field).to_have_accessible_description(re.compile("set by the server's environment"))
+            # Saving changes nothing: the field already holds what the environment gives.
+            network.get_by_role("button", name="Save", exact=True).click()
+            expect(network.get_by_role("status")).to_have_text(re.compile("^Nothing to save"))
+
+    def test_a_changed_uplink_address_is_refused_while_a_cross_connect_holds_an_uplink(self) -> None:
+        uplink = Uplink(kind=UplinkKind.SERVER, far_end=FarEnd("192.0.2.2", 4789), vni=Vni(4242), mtu=Mtu(1450))
+        with patch.object(settings, "uplink_address", "203.0.113.7"), \
+                patch.dict(registry.cross_connects.uplinks, {"class1": uplink}), \
+                self.signed_in_page(role="instructor", wait_for_topology=False) as page:
+            self.open_dialog(page)
+            network = self.open_network_tab(page)
+            field = network.get_by_label("Uplink address", exact=True)
+            field.fill("198.51.100.9")
+            network.get_by_role("button", name="Save", exact=True).click()
+
+            expect(field).to_have_attribute("aria-invalid", "true")
+            expect(field).to_have_accessible_description(re.compile("class1"))
+            expect(network.get_by_role("status")).to_have_text(re.compile("^Not saved"))
+            expect(field).to_be_focused()
+            self.assertEqual(settings.uplink_address, "203.0.113.7")

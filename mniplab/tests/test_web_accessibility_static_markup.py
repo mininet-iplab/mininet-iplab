@@ -134,3 +134,34 @@ def test_authoring_page_skip_link_landmarks_and_no_info_disclosures() -> None:
     assert re.search(r'role="toolbar" aria-label="Add a Node"', html)
     assert re.search(r'<aside id="authoring-sidebar"[^>]*aria-labelledby="sidebar-heading"', html)
     assert "authoring-info" not in html
+
+
+def _network_section(html: str) -> str:
+    """Return the Network tab's panel, from its opening tag to its closing ``</section>``."""
+    match = re.search(r'<section id="server-settings-network".*?</section>', html, re.S)
+    assert match, "could not find the Network tab's panel in index.html"
+    return match.group(0)
+
+
+def test_network_tab_explains_the_uplink_address_behind_an_info_toggle():
+    """The Uplink address shows its label with an ⓘ, the field, and the pinned or error line only when
+    it applies; the explanation and this server's own addresses sit in the note the ⓘ opens, as the
+    Limits tab's do."""
+    panel = _network_section(_html_text())
+
+    toggle = re.search(r'<button[^>]*class="[^"]*\binfo-toggle\b[^"]*"[^>]*>', panel)
+    assert toggle, "the Network tab has no info toggle for the Uplink address"
+    assert 'aria-label="About Uplink address"' in toggle.group(0)
+    assert 'aria-expanded="false"' in toggle.group(0)
+    controls = re.search(r'aria-controls="([^"]+)"', toggle.group(0)).group(1)
+
+    note = re.search(r'<div id="' + re.escape(controls) + r'"([^>]*)>(.*?)</div>', panel, re.S)
+    assert note, f"the Uplink address's info toggle controls no note ({controls!r})"
+    assert "hidden" in note.group(1), "the Uplink address's note starts open"
+    assert "The address far ends send VXLAN to" in note.group(2)
+    assert 'id="server-settings-uplink-addresses"' in note.group(2)
+
+    outside_note = panel.replace(note.group(0), "")
+    assert "The address far ends send VXLAN to" not in outside_note
+    assert "server-settings-uplink-addresses" not in outside_note
+    assert "server-settings-uplink-address-hint" not in panel

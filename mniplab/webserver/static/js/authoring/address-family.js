@@ -51,6 +51,11 @@ export function addressFamilyConflicts(topology, family) {
         if (node.type === 'nat' || node.type === 'transit') {
             ['ip', 'subnet'].forEach(key => visit(node[key], `${node.name} ${key}`));
         }
+        (node.external_interfaces || []).forEach(entry => {
+            ['ipv4', 'ipv6', 'dhcp4', 'dhcp6'].forEach(key => {
+                if (key in entry) visit({ [key]: entry[key] }, `${node.name} External Interface`);
+            });
+        });
     });
     topology.links.forEach(link => link.ends.forEach(end => {
         const node = topology.nodes.find(item => item.id === end.node_id);

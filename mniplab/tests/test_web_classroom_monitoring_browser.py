@@ -407,7 +407,7 @@ class ClassroomMonitoringTests(MultiLabBrowserCase):
         expect(page.locator("#instructor-connection-list")).not_to_contain_text(
             "Person in group2"
         )
-        self.assertLessEqual(page.locator("#lab-tabstrip [role=tab]").count(), 2)
+        self.assertLessEqual(page.locator("#lab-tabstrip [role=tab]").count(), 3)
 
 
 class SingleLabConnectionTests(LiveServerCase):

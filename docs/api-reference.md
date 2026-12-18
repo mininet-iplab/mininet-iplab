@@ -1103,7 +1103,7 @@ no such Lab existed.
 
 The full request and response shapes are in [web-ui.md](web-ui.md#labs) and
 [web-ui.md](web-ui.md#cross-connects); the Uplink's rules are in
-[VXLAN Uplinks](web-ui.md#vxlan-uplinks).
+[CROSS_CONNECTS.md](CROSS_CONNECTS.md).
 
 ## DNS Web API
 

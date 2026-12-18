@@ -1,5 +1,5 @@
 import { refreshInstructorConnections } from './instructor-connections.js';
-import { classOverviewShown, syncLabCrumb } from '../ui/workspace-view.js';
+import { classWideShown, syncLabCrumb } from '../ui/workspace-view.js';
 import { appState, canManageLabs } from '../state/app-state.js';
 import { getTopology, getStatus, startLab as apiStartLab, stopLab as apiStopLab, loadLayout } from '../services/api.js';
 import { connectLabsWebSocket, connectLabWebSocket, closeLabWebSocket, sendPong } from '../services/websocket.js';
@@ -163,9 +163,9 @@ export function rememberLab(data) {
     }
     appState.labKey = data && data.running ? (data.key || null) : null;
     appState.hasGuide = data && data.running ? (data.has_guide ?? null) : null;
-    const overview = classOverviewShown();
-    syncUrlToLabKey(overview ? null : appState.labKey);
-    syncLabCrumb(overview);
+    const classWide = classWideShown();
+    syncUrlToLabKey(classWide ? null : appState.labKey);
+    syncLabCrumb(classWide);
     if (appState.labKey) {
         connectLabWebSocket();
     } else {
@@ -626,6 +626,10 @@ export function handleInterfacesToggle(e) {
     appState.showInterfaceLabels = e.target.checked;
     if (appState.labelElements) {
         appState.labelElements.selectAll('.link-label')
+            .style('display', appState.showInterfaceLabels ? 'block' : 'none');
+    }
+    if (appState.externalElements) {
+        appState.externalElements.select('.external-stub-label')
             .style('display', appState.showInterfaceLabels ? 'block' : 'none');
     }
 }

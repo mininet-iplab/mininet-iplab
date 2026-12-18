@@ -12,6 +12,66 @@ from mniplab.tests.browser import Page, box_of, expect
 pytestmark = pytest.mark.browser_authoring
 
 NEIGHBOR: dict = {"local_as": 65001, "peer_as": 65000, "hold_time": None, "routes": []}
+# A Router between a Host and a Switch: its own Interfaces are eth0 and eth1.
+ROUTER_LINKED: list[tuple[str, int, int, str, dict[str, Any]]] = [
+    ("h1", 100, 100, "host", {}), ("r1", 300, 100, "router", {}), ("s1", 500, 100, "switch", {})]
+ROUTER_LINKS = [("h1", "r1"), ("r1", "s1")]
+# Four Nodes in a row: a stub pointing outward from the middle would lie on a Link.
+ROW_LINKED: list[tuple[str, int, int, str, dict[str, Any]]] = [
+    ("h1", 100, 100, "host", {}), ("r1", 300, 100, "router", {}),
+    ("r2", 500, 100, "router", {}), ("h2", 700, 100, "host", {})]
+ROW_LINKS = [("h1", "r1"), ("r1", "r2"), ("r2", "h2")]
+# What in the drawing a stub, its connector or its label lies on, in drawing units: a Link, a Node or each other.
+STUB_CLASHES = """() => {
+    const at = el => {
+        const m = /translate\\(([-\\d.e]+)[ ,]+([-\\d.e]+)\\)/.exec(el.getAttribute('transform') || '');
+        return m ? { x: +m[1], y: +m[2] } : { x: 0, y: 0 };
+    };
+    const links = [...document.querySelectorAll('#draft-canvas line.link-line')].map(line =>
+        ['x1', 'y1', 'x2', 'y2'].map(name => +line.getAttribute(name)));
+    const centres = [];
+    for (const [x1, y1, x2, y2] of links) centres.push([x1, y1], [x2, y2]);
+    const near = (px, py, [x1, y1, x2, y2], reach) => {
+        const dx = x2 - x1, dy = y2 - y1;
+        const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy || 1)));
+        return Math.hypot(px - x1 - t * dx, py - y1 - t * dy) < reach;
+    };
+    const hit = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const rects = [];
+    const found = [];
+    for (const item of document.querySelectorAll('#draft-canvas g.external-interface')) {
+        const name = item.getAttribute('aria-label');
+        const line = item.querySelector('.external-stub');
+        const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map(n => +line.getAttribute(n));
+        const marker = item.querySelector('.external-marker');
+        const pill = marker.querySelector('rect').getBBox();
+        const shift = at(marker);
+        const pillBox = { x0: shift.x + pill.x, y0: shift.y + pill.y, x1: shift.x + pill.x + pill.width, y1: shift.y + pill.y + pill.height };
+        const text = item.querySelector('.external-stub-label').getBBox();
+        const labelBox = { x0: text.x, y0: text.y, x1: text.x + text.width, y1: text.y + text.height };
+        if (hit(pillBox, labelBox)) found.push(name + ': label on its pill');
+        for (const box of [pillBox, labelBox]) {
+            for (const [cx, cy] of centres) {
+                if (hit(box, { x0: cx - 30, y0: cy - 30, x1: cx + 30, y1: cy + 30 })) found.push(name + ': a box on a Node');
+            }
+            for (const link of links) {
+                for (const px of [box.x0, (box.x0 + box.x1) / 2, box.x1]) {
+                    for (const py of [box.y0, (box.y0 + box.y1) / 2, box.y1]) {
+                        if (near(px, py, link, 3)) found.push(name + ': a box on a Link');
+                    }
+                }
+            }
+        }
+        for (let n = 3; n <= 10; n++) {
+            const px = x1 + (x2 - x1) * n / 10, py = y1 + (y2 - y1) * n / 10;
+            if (links.some(link => near(px, py, link, 6))) found.push(name + ': the stub on a Link');
+            if (rects.some(box => hit({ x0: px, y0: py, x1: px + 0.01, y1: py + 0.01 }, box))) found.push(name + ': the stub on another');
+        }
+        for (const box of rects) if (hit(box, pillBox) || hit(box, labelBox)) found.push(name + ': on another stub');
+        rects.push(pillBox, labelBox);
+    }
+    return found;
+}"""
 
 
 def zone(name: str, **fields: Any) -> dict:
@@ -599,3 +659,75 @@ class AuthoringCanvasBrowserTests(AuthoringPageCase):
             expect(fit).to_be_focused()
             page.keyboard.press("Space")
             expect(fit).to_be_focused()
+
+    def test_an_external_interface_is_drawn_as_a_short_stub_to_a_connector_with_no_state(self) -> None:
+        """A Router's External Interface is a short stub to a connector, labelled with its short name and no state."""
+        with self.signed_in_page() as page:
+            self._seed(page, ROUTER_LINKED, ROUTER_LINKS, address_family="ipv4")
+            self._node(page, "r1").focus()
+            page.keyboard.press("Enter")
+            dialog = page.locator("#host-dialog")
+            dialog.get_by_role("tab", name="Interfaces").click()
+            dialog.get_by_role("button", name="Add External Interface").click()
+            dialog.get_by_role("group", name="External Interface 1").get_by_label(
+                "IPv4 address and prefix").fill("198.51.100.2/24")
+            page.keyboard.press("Escape")
+            connector = page.get_by_role("button", name=re.compile(
+                r"^External Interface eth2 on r1: connected to a Cross-connect when the Lab runs$"))
+            expect(connector).to_be_visible()
+            expect(connector.locator(".external-stub-label")).to_have_text("eth2")
+            expect(connector.locator(".external-marker-text")).to_have_count(0)
+            expect(page.locator("#draft-canvas .external-stub")).to_have_count(1)
+
+    def test_a_stub_on_a_row_of_nodes_lies_on_no_link_and_its_label_clears_its_pill_and_the_nodes(self) -> None:
+        """Horizontal drafts used to put the stub on the Link to the next Node, and the label on the pill."""
+        with self.signed_in_page() as page:
+            self._seed(page, ROW_LINKED, ROW_LINKS, address_family="ipv4")
+            for node, address in (("r1", "198.51.100.2/24"), ("r2", "203.0.113.2/24")):
+                self._node(page, node).focus()
+                page.keyboard.press("Enter")
+                dialog = page.locator("#host-dialog")
+                dialog.get_by_role("tab", name="Interfaces").click()
+                dialog.get_by_role("button", name="Add External Interface").click()
+                dialog.get_by_role("group", name="External Interface 1").get_by_label(
+                    "IPv4 address and prefix").fill(address)
+                page.keyboard.press("Escape")
+            expect(page.locator("#draft-canvas .external-stub")).to_have_count(2)
+            self.assertEqual(page.evaluate(STUB_CLASHES), [])
+
+    def test_an_external_interface_pill_opens_its_interface_in_the_node_dialog(self) -> None:
+        with self.signed_in_page() as page:
+            self._seed(page, ROUTER_LINKED, ROUTER_LINKS, address_family="ipv4")
+            self._node(page, "r1").focus()
+            page.keyboard.press("Enter")
+            dialog = page.locator("#host-dialog")
+            dialog.get_by_role("tab", name="Interfaces").click()
+            dialog.get_by_role("button", name="Add External Interface").click()
+            page.keyboard.press("Escape")
+            connector = page.get_by_role("button", name=re.compile(
+                r"^External Interface eth2 on r1: connected to a Cross-connect when the Lab runs$"))
+            connector.focus()
+            expect(connector).to_be_focused()
+            page.keyboard.press("Enter")
+            expect(dialog).to_be_visible()
+            expect(dialog.get_by_role("tab", name="Interfaces")).to_have_attribute("aria-selected", "true")
+            expect(dialog.get_by_role("group", name="External Interface 1").get_by_label(
+                "IPv4 address and prefix")).to_be_focused()
+            page.keyboard.press("Escape")
+            expect(self._node(page, "r1")).to_be_focused()
+
+    def test_the_selection_lists_an_external_interface_and_opens_it(self) -> None:
+        """The Selection's Interface list is the keyboard way to the same dialog."""
+        with self.signed_in_page() as page:
+            self._seed(page, ROUTER_LINKED, ROUTER_LINKS, address_family="ipv4")
+            self._node(page, "r1").focus()
+            page.keyboard.press("Enter")
+            dialog = page.locator("#host-dialog")
+            dialog.get_by_role("tab", name="Interfaces").click()
+            dialog.get_by_role("button", name="Add External Interface").click()
+            page.keyboard.press("Escape")
+            selection = page.get_by_role("region", name="Selection")
+            selection.get_by_role("button", name=re.compile(r"^External Interface eth2 on r1")).focus()
+            page.keyboard.press("Enter")
+            expect(dialog).to_be_visible()
+            expect(dialog.get_by_role("group", name="External Interface 1")).to_be_visible()

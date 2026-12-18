@@ -70,6 +70,118 @@ export async function getDashboard() {
     return apiFetch('/api/admin/dashboard');
 }
 
+// Every Group with its Lab and External Interfaces, and the Cross-connects
+// with their members. Multi-Lab Mode, Instructor only.
+export async function getCrossConnects() {
+    return apiFetch('/api/admin/cross-connects');
+}
+
+// Preview a Cross-connect over `members` ([{key, node, interface}]): the
+// would-be members and any duplicate. `name` null suggests a free name. Changes
+// nothing. `mode` is 'check' for a plain preview, 'create' for a create (which
+// answers 409 for a name already in use), or 'replace' to make `members` the
+// whole intended member list of the existing Cross-connect `name`, as setting
+// its members would leave it.
+export async function previewCrossConnectMembers(name, members, mode = 'check') {
+    const create = mode === 'create';
+    const replace = mode === 'replace';
+    return apiFetch('/api/admin/cross-connects/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, members, create, replace })
+    });
+}
+
+// Create a Cross-connect over `body` ({name, members, confirm, seen_duplicates}),
+// connecting every member or none. Duplicates refuse it unless `confirm` is true.
+export async function createCrossConnect(body) {
+    return apiFetch('/api/admin/cross-connects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+}
+
+// Set the Cross-connect `name` to hold exactly the External Interfaces in
+// `body.members`, over `body` ({members, confirm, seen_duplicates}): the newly listed
+// connect, the unlisted are disconnected, and an empty list disconnects every Lab.
+export async function setCrossConnectMembers(name, body) {
+    return apiFetch(`/api/admin/cross-connects/${encodeURIComponent(name)}/members`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+}
+
+// Take `member` off the Cross-connect `name` it is drawn on; a member on another is refused.
+export async function disconnectCrossConnect(name, member) {
+    return apiFetch(`/api/admin/cross-connects/${encodeURIComponent(name)}/disconnect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(member)
+    });
+}
+
+// Disable (`up` false) or enable (`up` true) one External Interface's carrier over
+// `member` ({key, node, interface}); it stays on its Cross-connect.
+export async function setCrossConnectMemberCarrier(member, up) {
+    return apiFetch(`/api/admin/cross-connects/members/${up ? 'enable' : 'disable'}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(member)
+    });
+}
+
+// Disable or enable the Uplink `vni` of the Cross-connect `name`; its far end, VNI and options are kept.
+export async function setCrossConnectUplinkEnabled(name, vni, enabled) {
+    const action = enabled ? 'enable' : 'disable';
+    return apiFetch(`/api/admin/cross-connects/${encodeURIComponent(name)}/uplinks/${vni}/${action}`, {
+        method: 'POST'
+    });
+}
+
+// Remove the Cross-connect `name`, taking every member off it.
+export async function removeCrossConnect(name) {
+    return apiFetch(`/api/admin/cross-connects/${encodeURIComponent(name)}`, {
+        method: 'DELETE'
+    });
+}
+
+// Give the Cross-connect `name` its VXLAN Uplink over `body` ({kind, far_end,
+// vni, port, mtu}). A refusal answers 400 with a reason in `detail`.
+export async function addCrossConnectUplink(name, body) {
+    return apiFetch(`/api/admin/cross-connects/${encodeURIComponent(name)}/uplinks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+    });
+}
+
+// Take the Cross-connect `name`'s Uplink `vni` off; its members take the smallest MTU of the Uplinks left, or 1500 when the last one goes.
+export async function removeCrossConnectUplink(name, vni) {
+    return apiFetch(`/api/admin/cross-connects/${encodeURIComponent(name)}/uplinks/${vni}`, {
+        method: 'DELETE'
+    });
+}
+
+// Set whether the equipment Uplink `vni` on the Cross-connect `name` passes DHCP and RA.
+// A refusal answers with a reason in `detail`.
+export async function setCrossConnectPassDhcpRa(name, vni, passDhcpRa) {
+    return apiFetch(`/api/admin/cross-connects/${encodeURIComponent(name)}/uplinks/${vni}/pass-dhcp-ra`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pass_dhcp_ra: passDhcpRa })
+    });
+}
+
+export async function setCrossConnectHub(name, hub) {
+    return apiFetch(`/api/admin/cross-connects/${encodeURIComponent(name)}/hub`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hub })
+    });
+}
+
 export async function getAssignments() {
     return apiFetch('/api/admin/assignments');
 }
@@ -99,12 +211,16 @@ export async function getServerSettings() {
     return apiFetch('/api/admin/server-settings');
 }
 
-// Save some Limits, all or none; a 422 names the field refused.
-export async function saveServerSettings(limits) {
+// Save some Limits, all or none; a 422 names the field refused. `uplinkAddress`, when
+// given, is the Uplink address to save as well: an empty string clears it.
+export async function saveServerSettings(limits, uplinkAddress) {
+    const body = uplinkAddress === undefined
+        ? { limits }
+        : { limits, uplink_address: uplinkAddress };
     return apiFetch('/api/admin/server-settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ limits })
+        body: JSON.stringify(body)
     });
 }
 

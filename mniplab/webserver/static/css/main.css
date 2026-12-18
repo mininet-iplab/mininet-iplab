@@ -537,6 +537,7 @@ main {
 /* Reserve the toolbar's space while inspecting connections or the class so
    returning to the topology does not resize its canvas or change the zoom. */
 #app:has(#lab-tab-overview[aria-selected="true"]) #topology-canvas-controls,
+#app:has(#lab-tab-cross-connects[aria-selected="true"]) #topology-canvas-controls,
 #app:has(#lab-tabpanel[data-monitoring="true"]) #topology-canvas-controls {
     visibility: hidden;
 }
@@ -1055,6 +1056,101 @@ input[type="checkbox"] {
     stroke: var(--primary-color);
     stroke-opacity: 1;
     stroke-width: 5px;
+}
+
+/* An External Interface: a stub from its Node to a connector symbol. Its state's lines sit
+   beside or above the symbol; the stub's dash is a second cue to the state, never the only one. */
+.external-interface {
+    cursor: pointer;
+}
+
+.external-interface:focus {
+    outline: none;
+}
+
+.external-stub {
+    stroke: var(--text-muted);
+    stroke-width: 2px;
+    stroke-linecap: round;
+}
+
+.external-interface.state-no-carrier .external-stub {
+    stroke-dasharray: 4 3;
+}
+
+.external-interface.state-disabled .external-stub {
+    stroke-dasharray: 1 3;
+}
+
+.external-connector-port {
+    fill: var(--node-bg);
+    stroke: var(--text-color);
+    stroke-width: 1.5px;
+    transition: stroke 0.2s, stroke-width 0.2s;
+}
+
+.external-connector-arrow {
+    fill: none;
+    stroke: var(--text-color);
+    stroke-width: 1.5px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.external-interface:hover .external-connector-port {
+    stroke: var(--focus-color);
+}
+
+.external-interface:focus-visible .external-connector-port {
+    stroke: var(--focus-color);
+    stroke-width: 3px;
+}
+
+.external-marker-text,
+.external-stub-label {
+    fill: var(--text-color);
+    font-weight: 600;
+    text-anchor: middle;
+    pointer-events: none;
+    user-select: none;
+    paint-order: stroke;
+    stroke: var(--bg-color);
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    font-size: var(--topo-link-size);
+    stroke-width: var(--topo-link-stroke);
+}
+
+/* An External Interface's lines: the name in the text colour, the states in the Cross-connects
+   page's colours (amber for a far end that is down, as the page's DOWN word). Each is 4.5:1 or
+   more on the topology. */
+.external-marker-text .external-line-name {
+    fill: var(--text-color);
+    font-weight: 700;
+}
+
+.external-marker-text .external-line-up {
+    fill: #166534;
+}
+
+.external-marker-text .external-line-down {
+    fill: #92400e;
+}
+
+.external-marker-text .external-line-quiet {
+    fill: #374151;
+}
+
+[data-theme="dark"] .external-marker-text .external-line-up {
+    fill: #86efac;
+}
+
+[data-theme="dark"] .external-marker-text .external-line-down {
+    fill: #fcd34d;
+}
+
+[data-theme="dark"] .external-marker-text .external-line-quiet {
+    fill: #d1d5db;
 }
 
 /* The View menu's VLAN Labels option; badges set their own inline display. */
@@ -3264,40 +3360,67 @@ kbd {
     fill: #fdba74;
 }
 
-/* Unreachable floating terminus */
-.relay-unreachable-terminus {
+/* Terminus marker where a Relay path leaves the Lab's Nodes. Drawn in its
+   own top layer, above Node badges. */
+.relay-terminus {
     pointer-events: auto;
     cursor: help;
     user-select: none;
     outline: none;
 }
 
-.relay-unreachable-terminus:focus-visible rect,
-.relay-unreachable-terminus:focus rect {
+.relay-terminus:focus-visible rect,
+.relay-terminus:focus rect {
     stroke: var(--focus-color, #2563eb);
     stroke-width: 2px;
 }
 
-.relay-unreachable-terminus rect {
-    fill: #fef2f2;
-    stroke: #dc2626;
-    stroke-width: 1px;
-}
-
-.relay-unreachable-terminus text {
-    fill: #991b1b;
+.relay-terminus text {
     font-size: 11px;
     font-weight: 600;
     text-anchor: middle;
     dominant-baseline: central;
 }
 
-[data-theme="dark"] .relay-unreachable-terminus rect {
+/* Outside this Lab: neutral, the colours of the Relay path chip.
+   Light: #7c2d12 on #fff7ed → contrast 9.6:1   (WCAG AA ✓)
+   Dark:  #fdba74 on #1e1e1e → contrast 9.8:1   (WCAG AA ✓) */
+.relay-terminus-outside rect {
+    fill: #fff7ed;
+    stroke: #c2410c;
+    stroke-width: 1px;
+}
+
+.relay-terminus-outside text {
+    fill: #7c2d12;
+}
+
+[data-theme="dark"] .relay-terminus-outside rect {
+    fill: #1e1e1e;
+    stroke: #fb923c;
+}
+
+[data-theme="dark"] .relay-terminus-outside text {
+    fill: #fdba74;
+}
+
+/* No Node owns the address and the Router has no External Interface: warn. */
+.relay-terminus-warning rect {
+    fill: #fef2f2;
+    stroke: #dc2626;
+    stroke-width: 1px;
+}
+
+.relay-terminus-warning text {
+    fill: #991b1b;
+}
+
+[data-theme="dark"] .relay-terminus-warning rect {
     fill: #2d1515;
     stroke: #f87171;
 }
 
-[data-theme="dark"] .relay-unreachable-terminus text {
+[data-theme="dark"] .relay-terminus-warning text {
     fill: #fca5a5;
 }
 
@@ -5717,6 +5840,35 @@ a.group-card-lab:hover,
     outline-offset: 2px;
 }
 
+/* A Cross-connect's name on the Table and in Group details: a button that reads as a
+   link, since it opens the Cross-connects page focused on that Cross-connect. */
+.cross-connect-link {
+    margin: 0;
+    padding: 0.15rem 0.25rem;
+    border: 0;
+    border-radius: var(--radius);
+    background: none;
+    color: var(--primary-color);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.cross-connect-link:focus-visible {
+    outline: 2px solid var(--focus-color);
+    outline-offset: 2px;
+}
+
+/* Group details: one read-only line per External Interface, its Cross-connect a link. */
+.overview-group-interfaces {
+    margin: 0 0 0.75rem;
+}
+
+.overview-interface-line {
+    margin: 0.25rem 0;
+    font-size: 0.9rem;
+}
+
 .group-card-switch {
     color: var(--primary-color);
     font-weight: 600;
@@ -6519,6 +6671,1300 @@ button.switch-hint-btn:hover:not(:disabled) {
     background: rgba(0, 0, 0, 0.18);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+}
+
+/* The Cross-connects page: a header, then the drawing beside its details panel,
+   below it on a phone. The page scrolls as a whole, so the panel is reachable there. */
+.cross-connects-page {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+    padding: .75rem;
+}
+
+.cross-connects-workspace {
+    min-width: 0;
+    min-height: 0;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+}
+
+.cross-connects-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem .75rem;
+}
+
+.cross-connects-status {
+    flex: 1 1 12rem;
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.cross-connects-status:empty {
+    display: none;
+}
+
+.modal-content.membership-modal {
+    max-width: 48rem;
+}
+
+.modal-content.membership-modal > form.modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding-bottom: 0;
+}
+
+/* Only the rows scroll: the name row, filter, summary and column headers stay above them. */
+.modal-content.membership-modal > form.modal-body > * {
+    flex: 0 0 auto;
+}
+
+.modal-content.membership-modal > form.modal-body {
+    display: flex;
+    flex-direction: column;
+}
+
+.membership-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin-top: 0.5rem;
+}
+
+.membership-controls input[type="search"] {
+    flex: 1 1 14rem;
+    min-width: 0;
+}
+
+.membership-ticked-only {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+.membership-summary {
+    margin: 0.5rem 0;
+    font-weight: 600;
+    font-size: 0.875rem;
+}
+
+.modal-content.membership-modal > form.modal-body > .membership-table {
+    flex: 1 1 auto;
+    min-height: 4rem;
+    overflow-y: auto;
+    overflow-x: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+}
+
+.membership-grid {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: 0.875rem;
+}
+
+.membership-grid th,
+.membership-grid td {
+    padding: 0.3rem 0.5rem;
+    text-align: left;
+    vertical-align: top;
+    font-weight: 400;
+    overflow-wrap: normal;
+}
+
+.membership-grid thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface-color);
+    border-bottom: 1px solid var(--border-color);
+    font-weight: 600;
+}
+
+.membership-grid th:first-child,
+.membership-grid td:first-child {
+    width: 3.75rem;
+    padding-inline: 0.25rem;
+}
+
+.membership-grid th:last-child,
+.membership-grid td:last-child {
+    width: 9rem;
+}
+
+.membership-grid tbody tr {
+    border-bottom: 1px solid var(--border-color);
+}
+
+.membership-grid input[type="checkbox"] {
+    width: 1rem;
+    height: 1rem;
+    margin: 0;
+}
+
+.membership-lab > th {
+    font-weight: 600;
+}
+
+.membership-lab-count,
+.membership-grid .cross-connect-address-line {
+    font-weight: 400;
+    color: var(--text-muted);
+}
+
+.membership-grid .cross-connect-address-line {
+    display: block;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+}
+
+.membership-interface > th {
+    padding-left: 1.6rem;
+}
+
+.membership-locked {
+    color: var(--text-muted);
+}
+
+.membership-toggle {
+    background: none;
+    border: 0;
+    padding: 0 0.375rem 0 0;
+    color: inherit;
+    cursor: pointer;
+}
+
+.cross-connects-empty {
+    font-size: 0.9rem;
+    color: var(--text-muted);
+}
+
+.cross-connects-empty h2 {
+    margin: 0 0 0.35rem;
+    font-size: 1rem;
+    color: var(--text-color);
+}
+
+.cross-connects-empty p {
+    margin: 0;
+}
+
+.cross-connects-body {
+    min-width: 0;
+    min-height: 0;
+    flex: 1 1 auto;
+    display: grid;
+    grid-template-columns: minmax(13rem, 19rem) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: .75rem;
+}
+
+.cross-connects-list-pane {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: .75rem;
+    overflow-y: auto;
+}
+
+.cross-connects-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: .375rem;
+}
+
+.cross-connects-option {
+    padding: .5rem .625rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    background: var(--surface-color);
+    color: var(--text-color);
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.cross-connects-option[aria-selected="true"] {
+    border-left: 4px solid var(--focus-color);
+    background: var(--bg-color);
+}
+
+.cross-connects-option:focus-visible {
+    outline: 2px solid var(--focus-color);
+    outline-offset: 2px;
+}
+
+.cross-connects-option p {
+    margin: .125rem 0 0;
+    overflow-wrap: anywhere;
+}
+
+.cross-connects-option-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem;
+}
+
+.cross-connects-option-lab,
+.cross-connects-option-uplink {
+    color: var(--text-muted);
+}
+
+.cross-connects-unconnected h2 {
+    margin: 0 0 .375rem;
+    font-size: 0.95rem;
+}
+
+.cross-connects-unconnected-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+}
+
+.cross-connects-unconnected-item {
+    padding: .5rem .625rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    font-size: 0.85rem;
+}
+
+.cross-connects-unconnected-item p {
+    margin: 0;
+}
+
+.cross-connects-unconnected-item p + p {
+    margin-top: .125rem;
+}
+
+.cross-connects-details-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-top: .75rem;
+}
+
+.cross-connects-hidden {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+}
+
+.cross-connects-main {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+}
+
+.cross-connects-canvas {
+    position: relative;
+    flex: 3 1 0;
+    min-height: 12rem;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    background: var(--bg-color);
+}
+
+/* The canvas's own bar, top right: the Matrix's filters and actions, and the Diagram | Matrix choice. */
+.cross-connects-viewbar {
+    position: absolute;
+    top: .5rem;
+    right: .5rem;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+}
+
+.cross-connects-seg {
+    display: inline-flex;
+    border: 1px solid var(--border-color);
+    border-radius: .4rem;
+    overflow: hidden;
+    background: var(--surface-color);
+}
+
+.cross-connects-seg[hidden],
+.cross-connects-viewbar [hidden] {
+    display: none;
+}
+
+.cross-connects-seg button {
+    min-height: 24px;
+    padding: .2rem .6rem;
+    font-size: .8rem;
+    border: 0;
+    border-right: 1px solid var(--border-color);
+    background: transparent;
+    color: var(--text-color);
+    cursor: pointer;
+}
+
+.cross-connects-seg button:last-child {
+    border-right: 0;
+}
+
+.cross-connects-seg button[aria-pressed="true"] {
+    background: var(--primary-button-bg);
+    color: #fff;
+}
+
+.cross-connects-canvas.matrix-on .canvas-controls {
+    display: none;
+}
+
+/* In the Matrix the bar holds more, so it takes its own rows above the table and wraps in a narrow window. */
+.cross-connects-canvas.matrix-on {
+    display: flex;
+    flex-direction: column;
+}
+
+.cross-connects-canvas.matrix-on .cross-connects-viewbar {
+    position: static;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding: .5rem;
+}
+
+/* The Matrix: a Lab a row (about 26 px), a Cross-connect a column; it scrolls in its box and its header row sticks. */
+.cross-connects-matrix {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+    padding: 0 .5rem .5rem;
+}
+
+.cross-connects-matrix-table {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: .8rem;
+}
+
+.cross-connects-matrix-table th,
+.cross-connects-matrix-table td {
+    height: 26px;
+    padding: 0 .5rem;
+    border-bottom: 1px solid var(--border-color);
+    white-space: nowrap;
+    text-align: left;
+    vertical-align: middle;
+}
+
+.cross-connects-matrix-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    height: auto;
+    padding: .25rem .5rem;
+    background: var(--bg-color);
+    vertical-align: top;
+}
+
+.cross-connects-matrix-table tbody th {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--bg-color);
+    font-weight: 600;
+}
+
+.cross-connects-matrix-table .chosen {
+    background: rgba(59, 130, 246, .12);
+}
+
+.cross-connects-matrix-head {
+    display: block;
+    min-width: 24px;
+    min-height: 24px;
+    font-weight: 600;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    cursor: pointer;
+}
+
+.cross-connects-matrix-uplink {
+    display: block;
+    font-size: .75rem;
+    font-weight: 400;
+    color: var(--text-muted);
+}
+
+.cross-connects-matrix-chip {
+    min-height: 24px;
+    margin-right: .25rem;
+    padding: 0 .5rem;
+    font-size: .75rem;
+    line-height: 1.25rem;
+    border: 1px solid var(--border-color);
+    border-radius: .75rem;
+    background: var(--surface-color);
+    color: var(--text-color);
+    cursor: pointer;
+}
+
+.cross-connects-matrix-chip.disabled {
+    border-style: dashed;
+    color: var(--text-muted);
+}
+
+.cross-connects-matrix-head:focus-visible,
+.cross-connects-matrix-chip:focus-visible {
+    outline: 2px solid var(--focus-color);
+    outline-offset: 1px;
+}
+
+.cross-connects-none {
+    position: absolute;
+    inset: 1rem;
+    margin: 0;
+    font-size: 0.95rem;
+    color: var(--text-muted);
+}
+
+/* The canvas and the panel share the right column 3 : 2; the panel never sizes itself to its table. */
+.cross-connects-details {
+    min-width: 0;
+    min-height: 0;
+    flex: 2 1 0;
+    display: flex;
+    flex-direction: column;
+    padding: .5rem .75rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+}
+
+.cross-connects-details.collapsed {
+    flex: 0 0 auto;
+}
+
+.cross-connects-details-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+}
+
+.cross-connects-details-header h2 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.cross-connects-details-header .btn-secondary {
+    min-height: 24px;
+    padding: .125rem .5rem;
+    font-size: .8rem;
+}
+
+.cross-connects-details-body {
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    margin-top: .375rem;
+}
+
+.cross-connects-details-body[hidden] {
+    display: none;
+}
+
+.cross-connects-details h3 {
+    margin: 0 0 .5rem;
+    font-size: .95rem;
+}
+
+.cross-connects-svg {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.cross-connects-svg [data-key] {
+    cursor: pointer;
+}
+
+.cross-connects-svg [data-key]:focus {
+    outline: none;
+}
+
+.cross-connects-group > rect {
+    fill: var(--node-bg);
+    stroke: var(--text-muted);
+    stroke-width: 1.5px;
+}
+
+.cross-connects-group:hover > rect {
+    stroke: var(--focus-color);
+}
+
+.cross-connects-group:focus-visible > rect {
+    stroke: var(--focus-color);
+    stroke-width: 4px;
+}
+
+.cross-connects-name {
+    fill: var(--text-color);
+    font-size: 15px;
+    font-weight: 700;
+    paint-order: normal;
+}
+
+.cross-connects-lab {
+    fill: var(--text-muted);
+    font-size: 12px;
+    paint-order: normal;
+}
+
+/* The Cross-connect's icon: a neutral disc with two opposed arrows, the ring in the focus colour
+   because the drawn Cross-connect is the chosen one. */
+.cross-connects-disc {
+    fill: var(--node-bg);
+    stroke: var(--text-muted);
+    stroke-width: 2px;
+}
+
+.cross-connects-chosen-ring {
+    fill: none;
+    stroke: var(--focus-color);
+    stroke-width: 2px;
+}
+
+.cross-connects-switch:focus-visible .cross-connects-chosen-ring {
+    stroke-width: 4px;
+}
+
+.cross-connects-icon {
+    fill: none;
+    stroke: var(--text-muted);
+    stroke-width: 2px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.cross-connects-svg .cross-connects-member-line-item {
+    cursor: pointer;
+}
+
+/* An unpainted band round the member line: its pointer target and its box. */
+.cross-connects-member-line-hit {
+    fill: transparent;
+    stroke: none;
+    pointer-events: all;
+}
+
+.cross-connects-member-line {
+    stroke: var(--text-muted);
+    stroke-width: 3px;
+    stroke-opacity: 0.72;
+    pointer-events: none;
+}
+
+.cross-connects-bus {
+    stroke: var(--text-muted);
+    stroke-width: 3px;
+    stroke-opacity: 0.72;
+    pointer-events: none;
+}
+
+.cross-connects-member-line-item:hover .cross-connects-member-line {
+    stroke-opacity: 1;
+    stroke-width: 5px;
+}
+
+.cross-connects-member-line-item:focus-visible .cross-connects-member-line {
+    stroke: var(--focus-color);
+    stroke-opacity: 1;
+    stroke-width: 5px;
+}
+
+/* A cut member line is a dotted grey line, at full opacity to keep its 3:1; a Lab whose member lines are all cut
+   has a dashed box. The box keeps its own stroke colours, so its hover and focus still show. */
+.cross-connects-member-line.disabled {
+    stroke: #6b7280;
+    stroke-opacity: 1;
+    stroke-dasharray: 2 5;
+}
+
+[data-theme="dark"] .cross-connects-member-line.disabled {
+    stroke: #9ca3af;
+}
+
+.cross-connects-group.disabled > rect {
+    stroke-dasharray: 6 4;
+}
+
+/* Each Uplink tone's colours, set once per theme: its line (stroke, 3:1 or more against the node
+   background), its text (4.5:1 or more) and, for the tones that have a badge, the badge's fill. The
+   stub, the pill, the word and the badge of a tone all read these. A quiet Uplink is amber like DOWN. */
+:root {
+    --xc-up-line: #15803d;
+    --xc-up-text: #166534;
+    --xc-down-line: #b45309;
+    --xc-down-text: #92400e;
+    --xc-down-fill: #fffbeb;
+    --xc-quiet-line: var(--xc-down-line);
+    --xc-quiet-text: var(--xc-down-text);
+    --xc-disabled-line: #6b7280;
+    --xc-disabled-text: #374151;
+    --xc-disabled-fill: #f3f4f6;
+    --xc-spare-line: #1d4ed8;
+    --xc-spare-text: #1e3a8a;
+    --xc-duplicate-line: #b91c1c;
+    --xc-duplicate-text: #991b1b;
+    --xc-duplicate-fill: #fef2f2;
+}
+
+[data-theme="dark"] {
+    --xc-up-line: #4ade80;
+    --xc-up-text: #86efac;
+    --xc-down-line: #f59e0b;
+    --xc-down-text: #fcd34d;
+    --xc-down-fill: #1e1e1e;
+    --xc-disabled-line: #9ca3af;
+    --xc-disabled-text: #d1d5db;
+    --xc-disabled-fill: #333333;
+    --xc-spare-line: #93c5fd;
+    --xc-spare-text: #bfdbfe;
+    --xc-duplicate-line: #f87171;
+    --xc-duplicate-text: #fca5a5;
+    --xc-duplicate-fill: #1e1e1e;
+}
+
+.cross-connects-stub {
+    stroke: var(--text-muted);
+    stroke-width: 2px;
+}
+
+/* An Uplink that is DOWN is an amber dash; one that is DISABLED is a grey dot. */
+.cross-connects-stub.down {
+    stroke: var(--xc-down-line);
+    stroke-dasharray: 6 4;
+}
+
+.cross-connects-stub.disabled {
+    stroke: var(--xc-disabled-line);
+    stroke-dasharray: 2 5;
+}
+
+/* A spare (blocked by RSTP) is neutral blue: neither amber nor red. */
+.cross-connects-stub.spare {
+    stroke: var(--xc-spare-line);
+    stroke-dasharray: 8 3;
+}
+
+.cross-connects-uplink > rect {
+    fill: var(--node-bg);
+    stroke: var(--text-muted);
+    stroke-width: 2px;
+}
+
+.cross-connects-uplink:hover > rect {
+    stroke: var(--focus-color);
+}
+
+.cross-connects-uplink:focus-visible > rect {
+    stroke: var(--focus-color);
+    stroke-width: 4px;
+}
+
+.cross-connects-uplink text {
+    text-anchor: middle;
+    fill: var(--text-color);
+    paint-order: normal;
+}
+
+.cross-connects-uplink-far {
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.cross-connects-uplink-kind {
+    font-size: 11px;
+    fill: var(--text-muted);
+}
+
+/* The Uplink's border carries its state: green when the far end is up, amber when DOWN or quiet, grey
+   and dashed when DISABLED. */
+.cross-connects-uplink-up > rect {
+    stroke: var(--xc-up-line);
+}
+
+.cross-connects-uplink-down > rect {
+    stroke: var(--xc-down-line);
+}
+
+.cross-connects-uplink-quiet > rect {
+    stroke: var(--xc-quiet-line);
+}
+
+.cross-connects-uplink-disabled > rect {
+    stroke: var(--xc-disabled-line);
+    stroke-dasharray: 4 3;
+}
+
+.cross-connects-uplink-spare > rect {
+    stroke: var(--xc-spare-line);
+    stroke-dasharray: 8 3;
+}
+
+/* The state in words, under the pill and in the list. The pill's own text rule would win on a bare
+   class, so the drawn words are matched inside the pill. */
+.cross-connects-uplink-state {
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.cross-connects-dot {
+    color: var(--xc-up-line);
+    fill: var(--xc-up-line);
+}
+
+.cross-connects-word-up,
+.cross-connects-uplink .cross-connects-word-up {
+    color: var(--xc-up-text);
+    fill: var(--xc-up-text);
+    font-weight: 700;
+}
+
+.cross-connects-word-no-frames,
+.cross-connects-uplink .cross-connects-word-no-frames {
+    color: var(--text-muted);
+    fill: var(--text-muted);
+}
+
+.cross-connects-word-down {
+    color: var(--xc-down-text);
+    font-weight: 700;
+}
+
+/* Equipment silent for two minutes: amber like DOWN, in words, as equipment is never DOWN. */
+.cross-connects-word-quiet,
+.cross-connects-uplink .cross-connects-word-quiet {
+    color: var(--xc-quiet-text);
+    fill: var(--xc-quiet-text);
+    font-weight: 700;
+}
+
+.cross-connects-word-disabled {
+    color: var(--xc-disabled-text);
+    font-weight: 700;
+}
+
+.cross-connects-word-spare,
+.cross-connects-uplink .cross-connects-word-spare {
+    color: var(--xc-spare-text);
+    fill: var(--xc-spare-text);
+    font-weight: 700;
+}
+
+/* Badges: each carries its word. DUPLICATE is red, DOWN is amber and DISABLED is the page's own grey. */
+.cross-connects-badge {
+    user-select: none;
+    pointer-events: none;
+}
+
+.cross-connects-badge-text {
+    font-size: 10px;
+    font-weight: 700;
+    text-anchor: middle;
+    dominant-baseline: central;
+    letter-spacing: 0.03em;
+    stroke: none;
+    paint-order: normal;
+}
+
+.cross-connects-badge-duplicate .cross-connects-badge-bg {
+    fill: var(--xc-duplicate-fill);
+    stroke: var(--xc-duplicate-line);
+    stroke-width: 1.5px;
+}
+
+.cross-connects-badge-duplicate .cross-connects-badge-text {
+    fill: var(--xc-duplicate-text);
+}
+
+.cross-connects-badge-down .cross-connects-badge-bg {
+    fill: var(--xc-down-fill);
+    stroke: var(--xc-down-line);
+    stroke-width: 1.5px;
+}
+
+.cross-connects-badge-down .cross-connects-badge-text {
+    fill: var(--xc-down-text);
+}
+
+.cross-connects-badge-disabled .cross-connects-badge-bg {
+    fill: var(--xc-disabled-fill);
+    stroke: var(--xc-disabled-line);
+    stroke-width: 1.5px;
+}
+
+.cross-connects-badge-disabled .cross-connects-badge-text {
+    fill: var(--xc-disabled-text);
+}
+
+/* The DUPLICATE word beside a list entry, a member's Group, and a tinted row's tag. */
+.cross-connects-duplicate-word {
+    padding: 0 .3rem;
+    border: 1px solid #b91c1c;
+    border-radius: 4px;
+    background: #fef2f2;
+    color: #991b1b;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+}
+
+[data-theme="dark"] .cross-connects-duplicate-word {
+    border-color: #f87171;
+    background: #1e1e1e;
+    color: #fca5a5;
+}
+
+/* Cells in the member table never wrap (a break could fall after the hyphen in
+   r1-eth1); a table wider than the panel scrolls sideways here (a labelled
+   keyboard stop then, set by cross-connects-page.js). */
+.cross-connects-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.cross-connects-table-scroll:focus-visible {
+    outline: 2px solid var(--focus-color);
+    outline-offset: 2px;
+}
+
+.cross-connects-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .85rem;
+}
+
+.cross-connects-table th,
+.cross-connects-table td {
+    padding: .125rem .4rem;
+    line-height: 1.25;
+    text-align: left;
+    border-bottom: 1px solid var(--border-color);
+    white-space: nowrap;
+}
+
+/* A dual-stack row's addresses share one line, joined by a dot, and break only after a colon. */
+.cross-connects-table td:has(.cross-connects-address) {
+    white-space: normal;
+}
+
+.cross-connects-address {
+    display: inline;
+    white-space: normal;
+}
+
+.cross-connects-duplicate-row {
+    background: #fef2f2;
+}
+
+[data-theme="dark"] .cross-connects-duplicate-row {
+    background: #3a1f22;
+}
+
+.cross-connects-details p {
+    margin: .5rem 0 0;
+    font-size: .85rem;
+    line-height: 1.4;
+}
+
+/* The Uplinks table is its own table, not more rows of the members'. */
+.cross-connects-table-scroll:has(.cross-connects-uplinks-table) {
+    margin-top: 1rem;
+}
+
+.cross-connects-duplicate-line,
+.cross-connects-warning-line {
+    font-weight: 600;
+}
+
+.cross-connects-muted {
+    color: var(--text-muted);
+}
+
+@media (max-width: 699px) {
+    .cross-connects-page {
+        overflow-y: auto;
+    }
+
+    .cross-connects-workspace {
+        flex: 0 0 auto;
+    }
+
+    .cross-connects-body {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto;
+        flex: 0 0 auto;
+    }
+
+    .cross-connects-list-pane {
+        overflow: visible;
+    }
+
+    .cross-connects-canvas {
+        flex: 0 0 auto;
+        height: 20rem;
+    }
+
+    .cross-connects-details {
+        flex: 0 0 auto;
+    }
+
+    .cross-connects-details-body {
+        overflow: visible;
+    }
+}
+
+/* The Cross-connect and member line context menu, placed where it was opened. */
+.cross-connects-menu {
+    position: fixed;
+    z-index: 1100;
+    min-width: 220px;
+    max-width: calc(100vw - 16px);
+    padding: 0.25rem;
+    background: var(--surface-color);
+    color: var(--text-color);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+.cross-connects-menu [role="menuitem"],
+.cross-connects-menu [role="menuitemcheckbox"] {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    min-height: 32px;
+    padding: 0.35rem 0.75rem;
+    background: none;
+    border: 0;
+    border-radius: 4px;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.cross-connects-menu [role="menuitem"]:hover,
+.cross-connects-menu [role="menuitem"]:focus-visible,
+.cross-connects-menu [role="menuitemcheckbox"]:hover,
+.cross-connects-menu [role="menuitemcheckbox"]:focus-visible {
+    background: var(--surface-hover);
+}
+
+.cross-connects-menu [role="menuitem"]:focus-visible,
+.cross-connects-menu [role="menuitemcheckbox"]:focus-visible {
+    outline: 2px solid var(--focus-color);
+    outline-offset: -2px;
+}
+
+.cross-connects-menu [role="menuitem"][aria-disabled="true"] {
+    color: var(--text-muted);
+    cursor: not-allowed;
+}
+
+/* A checkbox item draws its box in CSS, so its accessible name is its label alone. */
+.cross-connects-menu [role="menuitemcheckbox"] {
+    position: relative;
+    padding-left: 2rem;
+}
+
+.cross-connects-menu [role="menuitemcheckbox"]::before {
+    content: "";
+    position: absolute;
+    left: 0.75rem;
+    top: 50%;
+    width: 0.6rem;
+    height: 0.6rem;
+    margin-top: -0.3rem;
+    border: 2px solid var(--text-muted);
+    border-radius: 2px;
+}
+
+.cross-connects-menu [role="menuitemcheckbox"][aria-checked="true"]::before {
+    background: var(--primary-color);
+    border-color: var(--primary-color);
+}
+
+.cross-connects-menu-hint {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+/* The menu's first line: the item's detail as plain text, not an item. */
+.cross-connects-menu-detail {
+    max-width: 22rem;
+    padding: 0.35rem 0.75rem 0.5rem;
+    margin-bottom: 0.25rem;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
+/* A destructive item: the word carries it, the red only adds emphasis. */
+.cross-connects-menu [role="menuitem"].cross-connects-menu-danger {
+    color: var(--error-color);
+}
+
+.cross-connect-name-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.cross-connect-name-row label {
+    flex: 0 0 auto;
+}
+
+.cross-connect-name-row input {
+    flex: 1 1 12rem;
+    min-width: 0;
+}
+
+.cross-connect-name-row .cross-connect-name-fixed {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.cross-connect-status:empty {
+    display: none;
+}
+
+.cross-connect-status {
+    margin: 0.5rem 0 0;
+    font-size: 0.8125rem;
+    color: var(--text-muted);
+}
+
+.modal-content.uplink-modal {
+    max-width: 36rem;
+}
+
+/* Wide enough, the fields sit on the left and the values for the far end on the right,
+   so the values are in view at 1280 x 900 without scrolling the dialog. */
+@media (min-width: 48rem) {
+    .modal-content.uplink-modal {
+        max-width: 54rem;
+    }
+}
+
+.uplink-layout {
+    display: grid;
+    gap: 0 1rem;
+    align-items: start;
+}
+
+@media (min-width: 48rem) {
+    .uplink-layout {
+        grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    }
+}
+
+/* This server's Uplink address: read-only text in a panel, not an input, so nothing looks editable that is not. */
+.uplink-server-address {
+    margin: 0 0 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    background: var(--bg-color);
+}
+
+.uplink-server-address h3 {
+    margin: 0 0 0.25rem;
+    font-size: 0.875rem;
+}
+
+.uplink-server-address-value {
+    margin: 0 0 0.25rem;
+}
+
+.uplink-server-address-value code {
+    font-size: 1rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.uplink-server-address-note {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
+
+/* Editable fields are white like the dialog, with the dark border that says they take typing:
+   the shared modal field grey reads as read-only. */
+.modal-content.uplink-modal .form-control {
+    background: var(--surface-color);
+}
+
+/* The body scrolls inside the dialog and the pinned footer stays on its bottom
+   edge, as the Cross-connect dialog's does. The body has no bottom padding: the
+   footer would stop 12px short of the edge, and the content would show beneath it.
+   The far-end view is a body of its own, so it takes the same rule. */
+.modal-content.uplink-modal > .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding-bottom: 0;
+}
+
+/* The DHCP and RA flag sits under the port and MTU, and is asked only of equipment. */
+.uplink-filter {
+    margin: 0 0 0.75rem;
+}
+
+.uplink-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2rem;
+    font-weight: 500;
+}
+
+.uplink-configure-intro {
+    margin: 0 0 0.75rem;
+    font-size: 0.85rem;
+}
+
+.uplink-snippet-heading {
+    margin: 0 0 0.35rem;
+    font-size: 0.875rem;
+}
+
+/* The config is read-only monospace text. Its long lines wrap inside the block, never sideways, and it
+   scrolls up and down only when it is taller than its maximum. Copy takes the text as it is. */
+.uplink-snippet {
+    margin: 0 0 0.5rem;
+    padding: 0.5rem 0.75rem;
+    max-height: 16rem;
+    overflow: auto;
+    background: var(--bg-color);
+    color: var(--text-color);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.uplink-snippet:focus-visible {
+    outline: 2px solid var(--focus-color);
+    outline-offset: 2px;
+}
+
+.uplink-copy-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    font-size: 0.85rem;
+}
+
+/* The far end's kind is chosen first, so it is the dialog's first question. */
+.uplink-fieldset {
+    margin: 0 0 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+}
+
+.uplink-fieldset legend {
+    padding: 0 0.25rem;
+    font-weight: 600;
+}
+
+.uplink-kinds {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.uplink-kinds label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2rem;
+}
+
+/* The VNI and the port sit side by side, and stack in a narrow dialog. */
+.uplink-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0 0.75rem;
+}
+
+.uplink-notice {
+    margin: 0.5rem 0 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    font-size: 0.85rem;
+}
+
+.uplink-values h3 {
+    margin: 0 0 0.35rem;
+    font-size: 0.875rem;
+}
+
+.uplink-values-list {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.25rem 0.75rem;
+    margin: 0;
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
+
+.uplink-values-list dt {
+    color: var(--text-muted);
+}
+
+.uplink-values-list dd {
+    margin: 0;
+}
+
+.cross-connect-actions {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin: 1rem -1rem 0;
+    padding: 0.6rem 1rem;
+    border-top: 1px solid var(--border-color);
+    background: var(--surface-color);
 }
 
 /* The Assignment editor is the one listing of Lab Examples, so each row

@@ -9,6 +9,8 @@
 // not to an item that is no longer visible. An item marked
 // data-menu-keep-open (a setting like Dark mode) leaves the menu open.
 
+import { rovingTarget } from './roving-focus.js';
+
 const ITEMS = '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]';
 
 /**
@@ -68,16 +70,12 @@ export function bindMenuButton(button, list) {
     });
     list.addEventListener('keydown', (event) => {
         const visible = items();
-        const at = visible.indexOf(document.activeElement);
-        const go = (index) => {
+        const to = rovingTarget(event.key, visible.indexOf(document.activeElement), visible.length,
+            { wrap: true, axes: 'vertical' });
+        if (to !== null) {
             event.preventDefault();
-            visible[(index + visible.length) % visible.length].focus();
-        };
-        if (event.key === 'ArrowDown') go(at + 1);
-        else if (event.key === 'ArrowUp') go(at - 1);
-        else if (event.key === 'Home') go(0);
-        else if (event.key === 'End') go(visible.length - 1);
-        else if (event.key === 'Tab') close();
+            visible[to].focus();
+        } else if (event.key === 'Tab') close();
     });
     // Escape closes the menu, and only the menu: a dialog's focus trap
     // listens on document in the capture phase, so this listens earlier.

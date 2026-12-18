@@ -8,8 +8,9 @@ import { trapFocus } from './focus-trap.js';
  * @param {string} [options.confirmText='OK'] - Text for confirm button
  * @param {string} [options.cancelText='Cancel'] - Text for cancel button. If null, cancel button is hidden (Alert mode)
  * @param {Function} [options.onConfirm] - Callback when confirmed
+ * @param {boolean} [options.danger=false] - Draw the confirm button as a destructive (red) action
  */
-export function showConfirmModal({ title, message, confirmText = 'OK', cancelText = 'Cancel', onConfirm }) {
+export function showConfirmModal({ title, message, confirmText = 'OK', cancelText = 'Cancel', danger = false, onConfirm }) {
     const modal = document.getElementById('confirm-modal');
     const titleEl = document.getElementById('confirm-modal-title');
     const msgEl = document.getElementById('confirm-modal-message');
@@ -21,6 +22,8 @@ export function showConfirmModal({ title, message, confirmText = 'OK', cancelTex
     titleEl.textContent = title;
     msgEl.textContent = message; // textContent is safe; white-space: pre-line in CSS preserves line breaks
     confirmBtn.textContent = confirmText;
+    confirmBtn.classList.toggle('btn-danger', danger);
+    confirmBtn.classList.toggle('btn-primary', !danger);
 
     if (cancelText) {
         cancelBtn.textContent = cancelText;

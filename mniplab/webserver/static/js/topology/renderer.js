@@ -1,7 +1,13 @@
 import { appState } from '../state/app-state.js';
+import { getTopology } from '../services/api.js';
 import { nodeIcons, getNodeColor } from './icons.js';
 import { applyAuthoredLayout, fitTopology } from './layout.js';
 import { ZOOM_EXTENT } from './fit-rule.js';
+import {
+    EXTERNAL_NODE_RADIUS, EXTERNAL_STUB_LENGTH, EXTERNAL_SPREAD, EXTERNAL_CONNECTOR_SIZE,
+    ANGLE_STEP, CLEARANCE, drawConnector, connectorRotation,
+    inflate, rectsHit, rectHasPoint, along,
+} from './external-geometry.js';
 import { toggleNodeSelection, setupBackgroundClick } from './interactions.js';
 import { openTerminal } from '../ui/terminal-tabs.js';
 import { openSwitchPanel } from '../switch/switch-panel.js';
@@ -382,6 +388,7 @@ export function updateNodeServiceFromPools(nodeId, pools) {
         appState.nodeElements.attr('aria-label', d => getNodeAriaLabel(d));
         appState.nodeElements.select('title').text(d => getNodeAriaLabel(d));
         renderNodeBadges(appState.nodeElements);
+        positionExternalInterfaces();
     }
 }
 
@@ -480,6 +487,7 @@ export function renderNodeBadges(nodeSelection) {
             });
 
         if (badgeItems.length === 0) {
+            d.badgeBox = null;
             return;
         }
 
@@ -517,6 +525,10 @@ export function renderNodeBadges(nodeSelection) {
         // Badges sit on a common baseline just above the Node circle; a
         // taller (stacked) badge grows upward from it.
         const bottom = -25;
+        // The space the badges take, from the Node's centre: an External Interface's stub keeps out of it.
+        d.badgeBox = {
+            x0: currentX, y0: bottom - Math.max(...badgeData.map(b => b.height)), x1: -currentX, y1: bottom,
+        };
 
         allBadges.each(function (s, i) {
             const b = badgeData[i];
@@ -664,9 +676,11 @@ export function initTopology() {
     // Create layers for z-indexing
     appState.g.append('g').attr('class', 'layer-groups');
     appState.g.append('g').attr('class', 'layer-links');
+    appState.g.append('g').attr('class', 'layer-external');
     appState.g.append('g').attr('class', 'layer-relay-paths');
     appState.g.append('g').attr('class', 'layer-nodes');
     appState.g.append('g').attr('class', 'layer-labels');
+    appState.g.append('g').attr('class', 'layer-relay-termini');
 
     initRelayPathLayer(appState.g, defs);
     setupBackgroundClick();
@@ -1080,6 +1094,10 @@ export function renderTopology(data) {
     // Render service badges
     renderNodeBadges(appState.nodeElements);
 
+    // Render External Interfaces: stubs to an "outside" marker, kept apart from
+    // the Nodes and Links above.
+    renderExternalInterfaces(data.external_interfaces || []);
+
     // Render relay paths
     renderRelayPaths();
 
@@ -1174,6 +1192,8 @@ export function ticked() {
             .attr('aria-label', d => getNodeAriaLabel(d));
     }
 
+    positionExternalInterfaces();
+
     // Update group positions
     if (appState.groupElements && appState.simulation) {
         const nodeMap = new Map(appState.simulation.nodes().map(n => [n.id, n]));
@@ -1224,6 +1244,297 @@ export function ticked() {
     updateRelayPathsOnTick();
 }
 
+// An External Interface is drawn as a stub from its Node to a connector symbol, with its
+// state in lines beside or above the symbol. The server gives every viewer the same entries:
+// no_carrier, link_up (with far_end, the Cross-connect's name and its far_end_window_seconds)
+// or disabled (with the name and window). The stub's geometry and the connector are shared
+// with the authoring canvas (external-geometry.js).
+
+// The line height of an External Interface's state, in topology units, and the gap between
+// its lines and the connector.
+const EXTERNAL_LINE_HEIGHT = 15;
+const EXTERNAL_LABEL_GAP = 10;
+
+// The Instructor's view opens a menu on the connector; a Learner's opens Packet Capture.
+function instructorOutside() {
+    return appState.currentUserRole === 'instructor' && appState.labMode === 'multi';
+}
+
+// The lines of an External Interface's state, top to bottom, each with its colour class.
+function externalStateLines(entry) {
+    if (entry.state === 'link_up') {
+        return [
+            { text: `Cross-connect ${entry.cross_connect}`, kind: 'external-line-name' },
+            { text: 'link up', kind: 'external-line-up' },
+            entry.far_end === 'up'
+                ? { text: 'far end up', kind: 'external-line-up' }
+                : { text: 'far end down', kind: 'external-line-down' },
+        ];
+    }
+    if (entry.state === 'disabled') {
+        return [
+            { text: `Cross-connect ${entry.cross_connect}`, kind: 'external-line-name' },
+            { text: 'disabled', kind: 'external-line-quiet' },
+        ];
+    }
+    return [{ text: 'no carrier', kind: 'external-line-quiet' }];
+}
+
+// The one sentence an External Interface's hover text and accessible name both say.
+function externalSentence(entry) {
+    if (entry.state === 'no_carrier') return 'Not connected to a Cross-connect. No carrier.';
+    if (entry.state === 'disabled') {
+        return 'The Instructor disabled its connection to the Cross-connect.';
+    }
+    if (entry.far_end === 'up') {
+        return `Connected to Cross-connect ${entry.cross_connect}. It has carrier; the far end is up.`;
+    }
+    return `Connected to Cross-connect ${entry.cross_connect}. It has carrier; the far end is down: `
+        + `nothing has come back from it for ${entry.far_end_window_seconds} s.`;
+}
+
+// The accessible name: the Interface and its Node, then the state's sentence.
+function externalAccessibleName(entry) {
+    return `${entry.interface} on ${entry.node}: ${externalSentence(entry)}`;
+}
+
+// Where an External Interface's lines sit, relative to its connector and away from its Node:
+// beside the connector when its stub points mostly sideways, above or below it when mostly
+// up or down. Each line's baseline follows from the block's top.
+function externalLabelLayout(ex, ey, lineCount) {
+    const height = lineCount * EXTERNAL_LINE_HEIGHT;
+    if (Math.abs(ex) >= Math.abs(ey)) {
+        const anchor = ex < 0 ? 'end' : 'start';
+        return { anchor, x: ex < 0 ? -EXTERNAL_LABEL_GAP : EXTERNAL_LABEL_GAP, top: -height / 2 };
+    }
+    return ey < 0
+        ? { anchor: 'middle', x: 0, top: -EXTERNAL_LABEL_GAP - height }
+        : { anchor: 'middle', x: 0, top: EXTERNAL_LABEL_GAP };
+}
+
+function openExternalCapture(entry) {
+    if (appState.networkConsole) appState.networkConsole.openNodeCaptureModal(entry.node);
+}
+
+function renderExternalInterfaces(entries) {
+    appState.externalEntries = entries;
+    // Two External Interfaces on one Node fan out, so each gets its own angle.
+    const countPerNode = new Map();
+    entries.forEach(e => countPerNode.set(e.node, (countPerNode.get(e.node) || 0) + 1));
+    const slotPerNode = new Map();
+    const slotted = entries.map(e => {
+        const slot = slotPerNode.get(e.node) || 0;
+        slotPerNode.set(e.node, slot + 1);
+        return {
+            ...e,
+            key: `${e.node}/${e.interface}`,
+            spread: (slot - (countPerNode.get(e.node) - 1) / 2) * EXTERNAL_SPREAD,
+        };
+    });
+
+    const layer = appState.g.select('.layer-external');
+    const stubs = layer.selectAll('.external-interface').data(slotted, d => d.key);
+    stubs.exit().remove();
+
+    const enter = stubs.enter()
+        .append('g')
+        .attr('class', 'external-interface')
+        .attr('tabindex', '0')
+        .attr('role', 'button');
+    enter.append('line').attr('class', 'external-stub');
+    enter.append('text').attr('class', 'external-stub-label').attr('dy', -5);
+    // The marker holds only the connector: its box is centred on the symbol, so a pointer
+    // aimed at its centre lands on the symbol. The words are a sibling, placed above it.
+    const marker = enter.append('g').attr('class', 'external-marker');
+    drawConnector(marker.append('g').attr('class', 'external-connector'));
+    enter.append('text').attr('class', 'external-marker-text');
+    enter.append('title');
+
+    appState.externalElements = enter.merge(stubs)
+        .classed('state-no-carrier', d => d.state === 'no_carrier')
+        .classed('state-link-up', d => d.state === 'link_up')
+        .classed('state-disabled', d => d.state === 'disabled')
+        .attr('aria-label', d => externalAccessibleName(d))
+        // An Instructor's press opens a menu; anyone else's opens the Packet Capture dialog.
+        .attr('aria-haspopup', instructorOutside() ? 'menu' : null)
+        .on('click', (event, d) => {
+            event.stopPropagation();
+            if (instructorOutside()) {
+                showExternalContextMenu(d, { clientX: event.clientX, clientY: event.clientY });
+            } else {
+                openExternalCapture(d);
+            }
+        })
+        .on('keydown', (event, d) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                event.stopPropagation();
+                if (instructorOutside()) {
+                    const box = event.currentTarget.getBoundingClientRect();
+                    showExternalContextMenu(d, { clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }, true);
+                } else {
+                    openExternalCapture(d);
+                }
+            }
+        });
+
+    appState.externalElements.select('title')
+        .text(d => externalSentence(d));
+    appState.externalElements.select('.external-stub-label')
+        .text(d => d.interface)
+        .style('display', appState.showInterfaceLabels ? 'block' : 'none');
+    appState.externalElements.select('.external-marker-text').each(function (d) {
+        d3.select(this).selectAll('tspan')
+            .data(externalStateLines(d))
+            .join('tspan')
+            .attr('class', line => line.kind)
+            .text(line => line.text);
+        d.wordsWidth = Math.max(0, ...d3.select(this).selectAll('tspan').nodes().map(t => t.getComputedTextLength()));
+    });
+
+    positionExternalInterfaces();
+    if (entries.length) keepExternalStatesFresh();
+}
+
+// A far end that stops being heard is announced by no push, so a Lab with External
+// Interfaces re-reads their states on a timer, as the Cross-connects page refreshes.
+const EXTERNAL_REFRESH_MS = 10000;
+let externalRefreshTimer = null;
+
+function keepExternalStatesFresh() {
+    if (externalRefreshTimer === null) {
+        externalRefreshTimer = setInterval(() => { void refreshExternalStates(); }, EXTERNAL_REFRESH_MS);
+    }
+}
+
+async function refreshExternalStates() {
+    if (!appState.externalEntries?.length) return;
+    try {
+        const res = await getTopology();
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data.error && data.external_interfaces && appState.externalEntries?.length) {
+            renderExternalInterfaces(data.external_interfaces);
+        }
+    } catch (_) { /* keep the markers as drawn */ }
+}
+
+// The space a stub at `angle` from its Node takes: its line, its connector and its state's lines.
+function externalShape(d, node, angle) {
+    const ex = Math.cos(angle);
+    const ey = Math.sin(angle);
+    const from = { x: node.x + ex * EXTERNAL_NODE_RADIUS, y: node.y + ey * EXTERNAL_NODE_RADIUS };
+    const to = { x: node.x + ex * EXTERNAL_STUB_LENGTH, y: node.y + ey * EXTERNAL_STUB_LENGTH };
+    const lineCount = externalStateLines(d).length;
+    const layout = externalLabelLayout(ex, ey, lineCount);
+    const left = to.x + layout.x - d.wordsWidth * { start: 0, middle: 0.5, end: 1 }[layout.anchor];
+    const top = to.y + layout.top;
+    const half = EXTERNAL_CONNECTOR_SIZE / 2;
+    return {
+        angle,
+        points: along(from, to),
+        rects: [
+            { x0: to.x - half, y0: to.y - half, x1: to.x + half, y1: to.y + half },
+            { x0: left, y0: top, x1: left + d.wordsWidth, y1: top + lineCount * EXTERNAL_LINE_HEIGHT },
+        ],
+    };
+}
+
+// Each stub's angle on one Node, by key, fanned about `base`. A stub that touches the badges above the
+// Node turns to the nearest angle that clears them and also the Node's Links, the other Nodes and the
+// Node's other stubs, or only the badges when no angle clears them all. The rest keep their angle.
+function stubAngles(entries, node, base, nodes) {
+    const angles = new Map(entries.map(d => [d.key, base + d.spread]));
+    if (!node.badgeBox) return angles;
+    const badges = inflate({
+        x0: node.x + node.badgeBox.x0, y0: node.y + node.badgeBox.y0,
+        x1: node.x + node.badgeBox.x1, y1: node.y + node.badgeBox.y1,
+    }, CLEARANCE);
+    const touches = (shape, rect) => shape.rects.some(r => rectsHit(r, rect))
+        || shape.points.some(p => rectHasPoint(rect, p));
+    const placed = [];
+    const blocked = [];
+    entries.forEach(d => {
+        const shape = externalShape(d, node, angles.get(d.key));
+        if (touches(shape, badges)) blocked.push(d);
+        else placed.push(shape);
+    });
+    if (!blocked.length) return angles;
+
+    const bodies = nodes.filter(n => n !== node).map(n => inflate({ x0: n.x, y0: n.y, x1: n.x, y1: n.y },
+        EXTERNAL_NODE_RADIUS + CLEARANCE));
+    const linkPoints = (appState.linkElements?.data() || [])
+        .filter(link => link.source === node || link.target === node)
+        .flatMap(link => along(link.source, link.target));
+    const isFree = shape => !bodies.some(body => touches(shape, body))
+        && !shape.rects.some(r => linkPoints.some(p => rectHasPoint(inflate(r, CLEARANCE), p)))
+        && !placed.some(other => other.rects.some(r => touches(shape, inflate(r, CLEARANCE))));
+    blocked.forEach(d => {
+        const turned = [];
+        for (let turn = 1; turn <= Math.PI / ANGLE_STEP; turn++) {
+            [turn, -turn].forEach(n => turned.push(externalShape(d, node, angles.get(d.key) + n * ANGLE_STEP)));
+        }
+        const offBadges = turned.filter(shape => !touches(shape, badges));
+        const shape = offBadges.find(isFree) || offBadges[0];
+        if (!shape) return;
+        angles.set(d.key, shape.angle);
+        placed.push(shape);
+    });
+    return angles;
+}
+
+// Places each stub from its Node, pointing outward from the middle of the drawn
+// Nodes, so a stub never runs back across the Topology, and turned aside from
+// the badges above its Node. Called on every tick and
+// after every render, so a dragged or restored Node drags its stub with it.
+function positionExternalInterfaces() {
+    if (!appState.externalElements || !appState.simulation) return;
+    const nodes = appState.simulation.nodes();
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    const count = Math.max(nodes.length, 1);
+    const cx = nodes.reduce((sum, n) => sum + n.x, 0) / count;
+    const cy = nodes.reduce((sum, n) => sum + n.y, 0) / count;
+
+    const entries = appState.externalElements.data();
+    const anglesOn = new Map();
+    appState.externalElements.each(function (d) {
+        const el = d3.select(this);
+        const node = byId.get(d.node);
+        if (!node) {
+            el.attr('display', 'none');
+            return;
+        }
+        el.attr('display', null);
+        const ux = node.x - cx;
+        const uy = node.y - cy;
+        const base = Math.hypot(ux, uy) < 1 ? -Math.PI / 2 : Math.atan2(uy, ux);
+        if (!anglesOn.has(d.node)) {
+            anglesOn.set(d.node, stubAngles(entries.filter(e => e.node === d.node), node, base, nodes));
+        }
+        const angle = anglesOn.get(d.node).get(d.key);
+        const ex = Math.cos(angle);
+        const ey = Math.sin(angle);
+        const x0 = node.x + ex * EXTERNAL_NODE_RADIUS;
+        const y0 = node.y + ey * EXTERNAL_NODE_RADIUS;
+        const x1 = node.x + ex * EXTERNAL_STUB_LENGTH;
+        const y1 = node.y + ey * EXTERNAL_STUB_LENGTH;
+        el.select('.external-stub')
+            .attr('x1', x0).attr('y1', y0).attr('x2', x1).attr('y2', y1);
+        el.select('.external-stub-label')
+            .attr('x', (x0 + x1) / 2).attr('y', (y0 + y1) / 2);
+        el.select('.external-marker')
+            .attr('transform', `translate(${x1},${y1})`);
+        el.select('.external-connector')
+            .attr('transform', `rotate(${connectorRotation(x0, y0, x1, y1)})`);
+        const layout = externalLabelLayout(ex, ey, externalStateLines(d).length);
+        el.select('.external-marker-text')
+            .style('text-anchor', layout.anchor)
+            .selectAll('tspan')
+            .attr('x', x1 + layout.x)
+            .attr('y', (_, i) => y1 + layout.top + (i + 1) * EXTERNAL_LINE_HEIGHT - 4);
+    });
+}
+
 // Note: showLinkContextMenu and hideLinkContextMenu are imported from interactions.js
 // to avoid circular dependencies. They are referenced in renderTopology via the
 // event handlers above but since they are called at runtime, the import is safe.
@@ -1232,4 +1543,5 @@ import {
     hideLinkContextMenu,
     showNodeContextMenu,
     hideNodeContextMenu,
+    showExternalContextMenu,
 } from './interactions.js';

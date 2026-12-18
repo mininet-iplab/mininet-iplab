@@ -1,14 +1,20 @@
 """Lab workspace behavior, observed through the production browser UI."""
 
 import os
+from types import SimpleNamespace
+from typing import Any, Dict, List
+from unittest.mock import patch
 
 import pytest
 
+from mniplab.crossconnect.values import CrossConnectName
+from mniplab.labhandle import LocalLabHandle
 from mniplab.tests.browser import LiveServerCase, box_of, expect, run_async, screenshots, choose_account_item
 from mniplab.tests.test_web_multi_lab_browser import MultiLabBrowserCase
-from mniplab.tests.fakes import FakeLab, FakeNode
+from mniplab.tests.fakes import FakeIntf, FakeLab, FakeNode, use_fresh_cross_connects
 from mniplab.tests.test_web_terminal_budget import FakeSpawner
 from mniplab.webserver import registry
+from mniplab.webserver.cross_connect import Member
 from mniplab.webserver.services import TerminalService
 from mniplab.webserver.auth import create_session
 
@@ -516,6 +522,253 @@ class MonitoringWorkspaceTests(LiveServerCase):
                     ),
                     positions,
                 )
+
+
+class _LabWithExternalInterface(FakeLab):
+    """A fake Lab whose one External Interface the test joins and leaves.
+
+    Attributes:
+        joined: Whether the External Interface is joined to a Cross-connect.
+        segment: The Cross-connect's name. It lives in the Lab only; the page
+            must never show it.
+    """
+
+    def __init__(self, *hosts: Any, external: FakeIntf, segment: str) -> None:
+        """Initialize a Lab holding these Nodes, with ``external`` declared on one of them.
+
+        Args:
+            *hosts: The host Nodes, routers included.
+            external: The Interface declared as an External Interface.
+            segment: The Cross-connect's name, kept out of the page.
+        """
+        super().__init__(*hosts, lab_key="fake")
+        self.joined = False
+        self.segment = segment
+        self.external_interfaces = [SimpleNamespace(intf=external)]
+
+    def external_interfaces_state(self) -> List[Dict[str, Any]]:
+        """Report the External Interface as ``mnIPLab`` does, its internals included."""
+        intf = self.external_interfaces[0].intf
+        return [{
+            "node": intf.node.name,
+            "interface": intf.name,
+            "addresses": [intf.IP(), intf.IP6()],
+            "joined": self.joined,
+            "segment": self.segment,
+        }]
+
+
+class ExternalInterfaceMarkerTests(LiveServerCase):
+    """The connector's words say the External Interface's state to a Learner, and Enter opens Packet Capture."""
+
+    def setUp(self) -> None:
+        """Attach a fake Lab whose Router r1 has one External Interface."""
+        super().setUp()
+        old_lab = registry.lab_service.lab
+        self.addCleanup(setattr, registry.lab_service, "lab", old_lab)
+        external = FakeIntf("r1-eth2", ip="10.77.0.1", ip6="fd77::1")
+        r1 = FakeNode(
+            "r1",
+            display_type="router",
+            intfs=[FakeIntf("r1-eth0", ip="10.0.0.1"), external],
+        )
+        r2 = FakeNode("r2", display_type="router", intfs=[FakeIntf("r2-eth0", ip="10.0.0.2")])
+        for node in (r1, r2):
+            node.pid = os.getpid()
+        self.lab = _LabWithExternalInterface(r1, r2, external=external, segment="quarry")
+        registry.lab_service.lab = self.lab
+        registry.lab_service.lab_example = "static-lab"
+        # The Cross-connect's membership lives in the registry's service; the fake Lab only reports its Interface.
+        use_fresh_cross_connects(self)
+
+    NO_CARRIER = "Not connected to a Cross-connect. No carrier."
+    FAR_END_DOWN = (
+        "Connected to Cross-connect quarry. It has carrier; the far end is down: "
+        "nothing has come back from it for 45 s."
+    )
+    DISABLED = "The Instructor disabled its connection to the Cross-connect."
+    INTERFACE = "r1-eth2 on r1"
+    # Each state's hover sentence, and its lines, top to bottom.
+    STATES = (
+        ("no_carrier", NO_CARRIER, ["no carrier"]),
+        ("link_up", FAR_END_DOWN, ["Cross-connect quarry", "link up", "far end down"]),
+        ("disabled", DISABLED, ["Cross-connect quarry", "disabled"]),
+    )
+    # Each line's fill, by theme: the name in the text colour, the states in the Cross-connects page's colours.
+    FILLS = {
+        "light": {"Cross-connect quarry": "rgb(33, 37, 41)", "link up": "rgb(22, 101, 52)",
+                  "far end down": "rgb(146, 64, 14)", "disabled": "rgb(55, 65, 81)",
+                  "no carrier": "rgb(55, 65, 81)"},
+        "dark": {"Cross-connect quarry": "rgb(224, 224, 224)", "link up": "rgb(134, 239, 172)",
+                 "far end down": "rgb(252, 211, 77)", "disabled": "rgb(209, 213, 219)",
+                 "no carrier": "rgb(209, 213, 219)"},
+    }
+
+    def name(self, sentence: str) -> str:
+        """The marker's accessible name: its Interface and Node, then the state's sentence."""
+        return f"{self.INTERFACE}: {sentence}"
+
+    def show_state(self, state: str) -> None:
+        """Put the fake Lab's External Interface in one state, and send its Topology to the open pages."""
+        use_fresh_cross_connects(self)
+        if state != "no_carrier":
+            registry.cross_connects.members[CrossConnectName(self.lab.segment)] = {Member("fake", "r1", "r1-eth2")}
+        if state == "disabled":
+            with patch.object(LocalLabHandle, "set_external_carrier", return_value={}):  # no host end to cut
+                run_async(registry.cross_connects.set_member_enabled("fake", "r1", "r1-eth2", enabled=False))
+        run_async(registry.broadcast_topology_update("fake"))
+
+    def test_the_marker_reads_its_state_without_a_reload_and_opens_packet_capture(
+        self,
+    ) -> None:
+        """The marker's lines follow the Lab live; Enter on it opens Packet Capture."""
+        with self.signed_in_page(role="learner") as page:
+            page.evaluate("() => { window.__sameDocument = true; }")
+            unconnected = page.get_by_role("button", name=self.name(self.NO_CARRIER), exact=True)
+            expect(unconnected).to_be_visible()
+            expect(unconnected).to_have_attribute("tabindex", "0")
+            expect(unconnected.locator(".external-marker-text tspan")).to_have_text(["no carrier"])
+
+            self.show_state("link_up")
+
+            connected = page.get_by_role("button", name=self.name(self.FAR_END_DOWN), exact=True)
+            expect(connected.locator(".external-marker-text tspan")).to_have_text(
+                ["Cross-connect quarry", "link up", "far end down"]
+            )
+            self.assertTrue(page.evaluate("() => window.__sameDocument === true"))
+
+            connected.focus()
+            page.keyboard.press("Enter")
+            expect(page.locator("#capture-modal")).to_be_visible()
+            expect(page.locator("#link-capture-ends")).to_contain_text(
+                "r1-eth2 (outside)"
+            )
+            expect(page.locator("#link-context-menu")).not_to_be_visible()
+
+    def test_each_state_reads_the_same_name_hover_and_lines_for_a_learner_and_an_instructor(self) -> None:
+        """The three states of this Cross-connect read alike to both viewers, in both themes."""
+        for role in ("learner", "instructor"):
+            with self.subTest(role=role), self.signed_in_page(role=role) as page:
+                for state, sentence, lines in self.STATES:
+                    self.show_state(state)
+                    marker = page.get_by_role("button", name=self.name(sentence), exact=True)
+                    expect(marker).to_be_visible()
+                    expect(marker.locator("title")).to_have_text(sentence)
+                    expect(marker.locator(".external-marker-text tspan")).to_have_text(lines)
+                    for theme in ("light", "dark"):
+                        with self.subTest(state=state, theme=theme):
+                            page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+                            for index, line in enumerate(lines):
+                                expect(marker.locator(".external-marker-text tspan").nth(index)).to_have_css(
+                                    "fill", self.FILLS[theme][line]
+                                )
+
+    def test_fit_keeps_the_marker_label_inside_the_canvas_and_clear_of_its_node(self) -> None:
+        """After Fit, at desktop and phone widths, the label's box is on the canvas and does not touch the Node."""
+        with self.signed_in_page(role="learner") as page:
+            self.show_state("link_up")
+            connected = page.get_by_role("button", name=self.name(self.FAR_END_DOWN), exact=True)
+            expect(connected).to_be_visible()
+            for width, height in ((1280, 900), (375, 800)):
+                with self.subTest(width=width):
+                    page.set_viewport_size({"width": width, "height": height})
+                    page.locator("#fit-view").click()
+                    page.wait_for_timeout(1000)
+
+                    canvas = box_of(page.locator("svg#topology"))
+                    label = box_of(connected.locator(".external-marker-text"))
+                    self.assertGreaterEqual(label["x"], canvas["x"])
+                    self.assertGreaterEqual(label["y"], canvas["y"])
+                    self.assertLessEqual(label["x"] + label["width"], canvas["x"] + canvas["width"])
+                    self.assertLessEqual(label["y"] + label["height"], canvas["y"] + canvas["height"])
+
+                    node = box_of(page.locator("svg#topology g.node", has_text="r1").locator("circle"))
+                    radius = node["width"] / 2
+                    centre_x, centre_y = node["x"] + radius, node["y"] + radius
+                    nearest_x = min(max(centre_x, label["x"]), label["x"] + label["width"])
+                    nearest_y = min(max(centre_y, label["y"]), label["y"] + label["height"])
+                    gap = ((nearest_x - centre_x) ** 2 + (nearest_y - centre_y) ** 2) ** 0.5
+                    self.assertGreaterEqual(gap, radius)
+
+
+class ExternalStubBadgeTests(LiveServerCase):
+    """An External Interface's stub keeps clear of the badges above its Node."""
+
+    # A customer's Router with one Link, down and to the left, so its stub would point up and to the right.
+    AUTHORED = {"nodes": {"ce3": {"x": 400, "y": 200}, "pc3": {"x": 250, "y": 350}}}
+
+    def topology(self, relay: bool, interfaces: int = 1) -> Dict[str, Any]:
+        """The Topology of ce3 and pc3: ce3 a Relay or not, with this many External Interfaces."""
+        subnets = ["10.3.0.0/24", "fd03::/64"]
+        ce3 = {"id": "ce3", "type": "router", "label": "ce3", "ip": "10.3.0.1",
+               "relays": [{"subnets": subnets}] if relay else []}
+        return {
+            "nodes": [ce3, {"id": "pc3", "type": "host", "label": "pc3", "ip": "10.3.0.2"}],
+            "links": [{"source": "ce3", "target": "pc3", "source_intf": "ce3-eth0",
+                       "target_intf": "pc3-eth0", "status": "up"}],
+            "relays": [], "translators": [],
+            "external_interfaces": [
+                {"node": "ce3", "interface": f"ce3-eth{n}", "state": "link_up", "cross_connect": "class1",
+                 "far_end": "up", "far_end_window_seconds": 45} for n in range(1, interfaces + 1)
+            ],
+        }
+
+    # Each stub's direction in degrees, and what its line, connector and words touch.
+    STUBS = """() => {
+        const box = el => el.getBoundingClientRect();
+        const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        const badges = [...document.querySelectorAll('#topology .relay-badge')].map(box);
+        const link = document.querySelector('#topology line.link');
+        const onLink = Array.from({ length: 101 }, (_, n) => {
+            const at = link.getPointAtLength(link.getTotalLength() * n / 100).matrixTransform(link.getScreenCTM());
+            return { left: at.x, right: at.x, top: at.y, bottom: at.y };
+        });
+        const stubs = [...document.querySelectorAll('#topology .external-interface')].map(el => {
+            const line = el.querySelector('.external-stub');
+            const points = Array.from({ length: 21 }, (_, n) => {
+                const at = line.getPointAtLength(line.getTotalLength() * n / 20).matrixTransform(line.getScreenCTM());
+                return { left: at.x, right: at.x, top: at.y, bottom: at.y };
+            });
+            const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map(name => Number(line.getAttribute(name)));
+            return { points, angle: Math.round(Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI),
+                     symbols: ['.external-marker', '.external-marker-text'].map(name => box(el.querySelector(name))) };
+        });
+        return {
+            badges: badges.length,
+            angles: stubs.map(stub => stub.angle),
+            onBadge: stubs.filter(s => [...s.points, ...s.symbols].some(part => badges.some(b => hit(part, b)))).length,
+            onLink: stubs.filter(s => s.symbols.some(part => onLink.some(point => hit(part, point)))).length,
+            onEachOther: stubs.filter((s, n) => stubs.slice(n + 1).some(
+                other => s.symbols.some(a => other.symbols.some(b => hit(a, b))))).length,
+        };
+    }"""
+
+    def test_a_stub_turns_clear_of_the_relay_badge_and_the_link(self) -> None:
+        with self.signed_in_page() as page:
+            for interfaces in (1, 2):
+                with self.subTest(interfaces=interfaces):
+                    self.render_topology(page, self.topology(relay=True, interfaces=interfaces), self.AUTHORED)
+                    expect(page.locator("#topology .external-interface")).to_have_count(interfaces)
+                    found = page.evaluate(self.STUBS)
+                    self.assertEqual(found["badges"], 1)
+                    self.assertEqual(found["onBadge"], 0, found)
+                    self.assertEqual(found["onLink"], 0, found)
+                    self.assertEqual(found["onEachOther"], 0, found)
+
+    def test_a_stub_turned_off_the_badge_keeps_clear_of_its_neighbour_and_the_link(self) -> None:
+        for x, y in ((200, 270), (200, 300), (250, 350), (330, 390), (400, 400), (470, 390), (550, 350), (600, 300)):
+            with self.subTest(pc3=(x, y)), self.signed_in_page() as page:
+                authored = {"nodes": {"ce3": {"x": 400, "y": 200}, "pc3": {"x": x, "y": y}}}
+                self.render_topology(page, self.topology(relay=True, interfaces=2), authored)
+                found = page.evaluate(self.STUBS)
+                self.assertEqual((found["onBadge"], found["onLink"], found["onEachOther"]), (0, 0, 0), found)
+
+    def test_a_stub_on_a_router_with_no_badge_still_points_away_from_the_other_nodes(self) -> None:
+        with self.signed_in_page() as page:
+            self.render_topology(page, self.topology(relay=False), self.AUTHORED)
+            found = page.evaluate(self.STUBS)
+            self.assertEqual(found["badges"], 0)
+            self.assertEqual(found["angles"], [-45])
 
 
 class PhoneLabsListTests(LiveServerCase):

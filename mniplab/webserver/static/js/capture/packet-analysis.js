@@ -219,8 +219,12 @@ export function renderNodeInterfaces(container, node, interfaces, onChosen, mess
     interfaces.forEach(intf => {
         const where = intf.drawn ? `to ${intf.peer}` : 'Link not drawn';
         const addresses = intf.addresses && intf.addresses.length ? `, ${intf.addresses.join(', ')}` : '';
-        const button = pickerButton(`Capture on ${intf.name} (${where}${addresses})`, node, intf.name, onChosen, message);
-        if (!intf.drawn) button.dataset.undrawn = 'true';
+        // An External Interface's far end is outside the Lab, so it names no peer.
+        const label = intf.external
+            ? `Capture on ${intf.name} (outside)${addresses}`
+            : `Capture on ${intf.name} (${where}${addresses})`;
+        const button = pickerButton(label, node, intf.name, onChosen, message);
+        if (!intf.drawn && !intf.external) button.dataset.undrawn = 'true';
         container.appendChild(button);
     });
 }

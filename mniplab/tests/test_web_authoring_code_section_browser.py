@@ -279,6 +279,11 @@ DRAWN = (
 )
 
 
+# The same script, with an External Interface on r1 after its Link.
+EXTERNAL_DRAWN = DRAWN.replace(
+    "    return net\n", "    net.addExternalInterface(net['r1'], params={'ip': '198.51.100.2/24'})\n    return net\n")
+
+
 class PythonDraftDrawingBrowserTests(AuthoringPageCase):
     """A Python draft's script is drawn read-only after each save."""
 
@@ -342,3 +347,23 @@ class PythonDraftDrawingBrowserTests(AuthoringPageCase):
                 "Start a Preview to draw it.")
             expect(page.locator("#draft-canvas .node")).to_have_count(0)
             screenshots(page, "rework-05", "python-draft-note", "#drawing-note")
+
+    def test_a_python_draft_external_interface_is_drawn_as_a_read_only_stub(self) -> None:
+        """A script's net.addExternalInterface call shows on the canvas as a greyed stub to a connector."""
+        with self.signed_in_page() as page:
+            self._open_python_draft(page, EXTERNAL_DRAWN)
+            connector = page.get_by_role("button", name=re.compile(
+                r"^External Interface eth1 on r1: connected to a Cross-connect when the Lab runs, read-only$"))
+            expect(connector).to_be_visible()
+            expect(connector.locator(".external-stub-label")).to_have_text("eth1")
+            expect(connector).not_to_have_attribute("aria-haspopup", "dialog")
+            expect(page.locator("#draft-canvas .external-interface.read-only")).to_have_count(1)
+            connector.focus()
+            page.keyboard.press("Enter")
+            script = page.get_by_role("textbox", name="Lab script", exact=True)
+            expect(script).to_be_focused()
+            self.assertEqual(page.evaluate("""async () => {
+                const { EditorView } = await import('/static/js/lib/codemirror.bundle.js');
+                const view = EditorView.findFromDOM(document.querySelector('#python-code-editor .cm-editor'));
+                return view.state.doc.lineAt(view.state.selection.main.head).text;
+            }"""), "    net.addExternalInterface(net['r1'], params={'ip': '198.51.100.2/24'})")

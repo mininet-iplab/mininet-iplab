@@ -8,7 +8,7 @@
 import { bindStopAllLabs, syncStopAllLabs, resetStopAllLabs } from './stop-all-labs.js';
 import { createGroupPicker } from '../ui/group-picker.js';
 import { appState } from '../state/app-state.js';
-import { getDashboard, getExamples, resetConfig, setAssignment, startLab as apiStartLab, stopLabByKey } from '../services/api.js';
+import { getCrossConnects, getDashboard, getExamples, resetConfig, setAssignment, startLab as apiStartLab, stopLabByKey } from '../services/api.js';
 import { escapeHtml } from '../utils/dom.js';
 import { trapFocus } from '../utils/focus-trap.js';
 import { showConfirmModal } from '../utils/modal.js';
@@ -16,6 +16,7 @@ import { loadGuide } from '../services/api.js';
 import { renderGuideMarkdown } from './guide.js';
 import { refreshInstructorConnections, inspectGroupConnections, connectionAge } from './instructor-connections.js';
 import { openGroupConfigReset, openClassConfigReset, closeConfigReset, syncConfigReset, announceInConfigReset } from './config-reset.js';
+import { openCrossConnectsPage } from './cross-connects-page.js';
 import { selectGroupTab, updateLabTabs } from '../ui/tabstrip.js';
 
 let dashboardInterval = null;
@@ -137,6 +138,7 @@ export async function refreshInstructorDashboard() {
         syncConfigReset(lastDashboard.groups);
         updateLabTabs(lastDashboard);
         await refreshInstructorConnections();
+        await refreshCrossConnects();
     } catch (_) { /* network error, ignore */ }
 }
 
@@ -183,7 +185,8 @@ function renderDashboard(dashboard) {
             row.dataset.groupName = group.name;
             for (const [label, className] of [['Group', 'summary-group'], ['Lab', 'summary-lab'],
                 ['Lab status', 'summary-state'], ['Sessions', 'summary-sessions'],
-                ['Terminals', 'summary-terminals'], ['Last learner input', 'summary-input']]) {
+                ['Terminals', 'summary-terminals'], ['Last learner input', 'summary-input'],
+                ['Cross-connect', 'summary-cross-connect']]) {
                 const cell = document.createElement('td');
                 cell.className = className;
                 cell.dataset.label = label;
@@ -265,6 +268,7 @@ function showSelectedGroup() {
         row.dataset.selected = String(selected);
         row.querySelector('button').setAttribute('aria-expanded', String(selected));
     }
+    renderGroupInterfaces(group ? selectedGroup : null);
     const container = document.getElementById('instructor-dashboard-list');
     if (!group) {
         container.replaceChildren();
@@ -705,6 +709,80 @@ async function handleAssignmentSubmit(event) {
     } finally {
         if (saveBtn) saveBtn.disabled = false;
     }
+}
+
+// ── Cross-connects: read-only here, changed on the Cross-connects page ─
+
+let lastCrossConnects = null;
+
+let crossConnectsRefreshId = 0;
+
+async function refreshCrossConnects() {
+    const requestId = ++crossConnectsRefreshId;
+    const res = await getCrossConnects();
+    if (!res.ok) return;
+    const read = await res.json();
+    if (requestId !== crossConnectsRefreshId) return;
+    lastCrossConnects = read;
+    renderCrossConnectColumn();
+    renderGroupInterfaces(selectedGroup);
+}
+
+// The Cross-connect names a Group's External Interfaces are on, each once, in order.
+function crossConnectNamesOf(groupName) {
+    const group = (lastCrossConnects?.groups || []).find(item => item.group === groupName);
+    const names = (group?.external_interfaces || []).map(entry => entry.cross_connect).filter(Boolean);
+    return [...new Set(names)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+// A Cross-connect's name as a link: it opens the Cross-connects page focused on it.
+function crossConnectButton(name) {
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'cross-connect-link';
+    link.textContent = name;
+    link.addEventListener('click', () => openCrossConnectsPage(name));
+    return link;
+}
+
+// The Table's Cross-connect column: each Cross-connect the Group is on, or a dash.
+// Rebuilt only when the names change, so a link keeps keyboard focus across polls.
+function renderCrossConnectColumn() {
+    for (const row of document.querySelectorAll('#overview-group-list .group-summary')) {
+        const cell = row.querySelector('.summary-cross-connect');
+        const names = crossConnectNamesOf(row.dataset.groupName);
+        const signature = names.join('\n');
+        if (cell.dataset.signature === signature) continue;
+        cell.dataset.signature = signature;
+        if (!names.length) {
+            cell.textContent = 'not connected';
+            continue;
+        }
+        cell.replaceChildren(...names.map(crossConnectButton));
+    }
+}
+
+// Group details: one read-only line per External Interface of the Group, naming its
+// Cross-connect as a link, or saying it is on none. Rebuilt only when the lines change.
+function renderGroupInterfaces(groupName) {
+    const container = document.getElementById('overview-group-interfaces');
+    if (!container) return;
+    const group = groupName ? (lastCrossConnects?.groups || []).find(item => item.group === groupName) : null;
+    const entries = group?.external_interfaces || [];
+    const signature = entries.map(entry => `${entry.interface}\u0000${entry.cross_connect || ''}`).join('\n');
+    if (container.dataset.signature === signature) return;
+    container.dataset.signature = signature;
+    container.replaceChildren(...entries.map(entry => {
+        const line = document.createElement('p');
+        line.className = 'overview-interface-line';
+        line.append(`External Interface ${entry.interface} · `);
+        if (entry.cross_connect) {
+            line.append('connected to ', crossConnectButton(entry.cross_connect));
+        } else {
+            line.append('not connected');
+        }
+        return line;
+    }));
 }
 
 function exampleName(id) {

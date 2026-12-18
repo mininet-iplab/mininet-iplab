@@ -1,4 +1,4 @@
-import { addressFamilyConflicts, showAddressFamily } from './address-family.js';
+import { addressFamilyConflicts, addressVersions, showAddressFamily } from './address-family.js';
 import { blankGenerator } from './route-generators.js';
 import { nodeIcons, getNodeColor } from '../topology/icons.js';
 import { initHeader, applyHeaderIdentity } from '../ui/header.js';
@@ -12,6 +12,7 @@ import { initPublishDialog } from './publish-dialog.js';
 import { initKeepReview, reviewPreviewChanges, refreshPreviewChanges, previewChangeCount, previewFrr, previewChanges } from './keep-review.js';
 import { initPalette } from './palette.js';
 import { fitCanvasView, initCanvasView } from './canvas-view.js';
+import { placeStubs } from './external-stubs.js';
 import {
     canvasItem, drawCanvas, focusNearestNode, initCanvas, resetCanvasFocus, showSelection,
 } from './canvas.js';
@@ -25,7 +26,7 @@ import {
     runPreview,
 } from './preview.js';
 import {
-    clearFieldError, initNodeDialog, nameProblem, openNodeDialog, showFieldError, validateNode,
+    clearFieldError, initNodeDialog, nameProblem, openNodeDialog, revealControl, showFieldError, validateNode,
 } from './node-dialog.js';
 import { initLinkDialog, openLinkDialog, validateLink } from './link-dialog.js';
 import { initAddressesDialog, openAddressesDialog } from './interfaces.js';
@@ -99,7 +100,8 @@ let codeSectionError = null;
 let scriptShown = false;
 let revealBand = false;
 // What only the script knows, drawn read-only, and where unarranged items sit.
-let drawn = { nodes: [], links: [] };
+const noDrawing = () => ({ nodes: [], links: [], externals: [] });
+let drawn = noDrawing();
 let drawnSpots = new Map();
 // A draft just opened fits its view again once its first drawing arrives.
 let fitDrawing = false;
@@ -332,7 +334,7 @@ function openDraft(documentValue) {
         detectPreview(documentValue.id, () => draft?.id === documentValue.id);
     }
     draft = documentValue;
-    drawn = { nodes: [], links: [] };
+    drawn = noDrawing();
     drawnSpots = new Map();
     fitDrawing = true;
     showDrawingNote(null);
@@ -405,6 +407,35 @@ function allNodes() {
 
 function allLinks() {
     return [...(isPython() ? [] : draft.topology.links), ...drawn.links];
+}
+
+// A Canvas draft's own External Interfaces, then what only its script knows. Each is
+// named as the generated script numbers it: after its Node's Links.
+function allExternals() {
+    const own = isPython() ? [] : draft.topology.nodes.flatMap(node => (node.external_interfaces || [])
+        .map((entry, index) => ({
+            id: entry.interface_id, nodeId: node.id, interface: `${node.name}-eth${nextPort(node.id) + index}`,
+            addresses: externalAddresses(entry), readOnly: false, fromCode: false, line: null,
+        })));
+    return [...own, ...drawn.externals];
+}
+
+function externalById(id) {
+    return allExternals().find(entry => entry.id === id);
+}
+
+// An External Interface's addresses as a reader names them; none when it has none yet.
+function externalAddresses(entry) {
+    const addresses = [entry.ipv4, entry.ipv6].filter(Boolean);
+    if (entry.dhcp4) addresses.push('DHCPv4 client');
+    if (entry.dhcp6) addresses.push('DHCPv6 client');
+    return addresses;
+}
+
+// The points the view fits: every Node, and the far end of every stub.
+function fitPoints() {
+    const stubs = placeStubs(allExternals(), positionOf, allNodes(), allLinks());
+    return [...allNodes().map(node => positionOf(node.id)), ...stubs.map(stub => ({ x: stub.x1, y: stub.y1 }))];
 }
 
 function showDrawingNote(note) {
@@ -1518,7 +1549,7 @@ const focusLink = linkId => canvasItem('link', linkId)?.focus();
 
 // A drawn Node or Link, which only its script changes.
 function readOnlyItem(kind, id) {
-    const item = kind === 'link' ? linkById(id) : nodeById(id);
+    const item = kind === 'link' ? linkById(id) : kind === 'external' ? externalById(id) : nodeById(id);
     return item?.readOnly ? item : null;
 }
 
@@ -1545,10 +1576,20 @@ function followSelection(kind, id) {
     showScriptLine(item.line);
 }
 
+// An External Interface opens its Node's dialog with that Interface's address in view.
+function openExternal(id) {
+    const entry = externalById(id);
+    if (!entry) return;
+    openNodeDialog(entry.nodeId);
+    const version = addressVersions(draft.address_family).includes(4) ? 4 : 6;
+    revealControl(`iface-${id}-ipv${version}`);
+}
+
 const openItem = (kind, id) => {
     const item = readOnlyItem(kind, id);
     if (item) showWhereMade(item);
     else if (kind === 'link') openLinkDialog(id);
+    else if (kind === 'external') openExternal(id);
     else openNodeDialog(id);
 };
 initCanvas({
@@ -1560,7 +1601,11 @@ initCanvas({
     linkLabel: link => `${linkTitle(link)}, Interfaces ${interfaceName(link.ends[0])} and ${interfaceName(link.ends[1])}`,
     iconPath,
     color: nodeColor,
-    select: (kind, id) => (kind === 'link' ? selectLink(id) : selectNode(id)),
+    select: (kind, id) => {
+        if (kind === 'link') selectLink(id);
+        else selectNode(kind === 'external' ? externalById(id)?.nodeId ?? null : id);
+    },
+    externals: allExternals,
     open: openItem,
     remove: (kind, id) => refuseReadOnly(kind, id)
         || (kind === 'link' ? removeLink(id) : removeNode(id)),
@@ -1595,6 +1640,7 @@ initSelection({
     describeNode,
     linkTitle,
     interfaceName,
+    externals: () => allExternals(),
     relationships: nodeId => (readOnlyItem('host', nodeId) ? [] : relationshipsOf(draft.topology, nodeId)),
     // The Selection's actions leave connect mode first.
     edit: (kind, id, trigger) => {
@@ -1674,7 +1720,7 @@ initAddressesDialog({
     canvasItem,
 });
 bindCanvasDrop();
-initCanvasView(() => (draft ? allNodes().map(node => positionOf(node.id)) : []));
+initCanvasView(() => (draft ? fitPoints() : []));
 document.getElementById('canvas-auto-arrange').addEventListener('click', autoArrangeNodes);
 initKeepReview({
     request,

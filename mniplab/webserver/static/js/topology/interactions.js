@@ -1,5 +1,6 @@
 import { appState } from '../state/app-state.js';
 import { getLinkNodeId, getLinkNodeLabel, isInternetLink } from './renderer.js';
+import { openCrossConnectsPage } from '../lab/cross-connects-page.js';
 import { pinRelayPath, unpinRelayPath, clearPinnedRelayPath } from './relay-paths.js';
 import { openTerminal } from '../ui/terminal-tabs.js';
 import { openDnsPanel } from '../dns/dns-panel.js';
@@ -8,8 +9,11 @@ import { openSpeakerPanel } from '../speaker/speaker-panel.js';
 import { openSwitchPanel } from '../switch/switch-panel.js';
 import { CAPTURABLE_TYPES } from '../capture/packet-analysis.js';
 import { isTranslator } from '../capture/nat-table.js';
+import { rovingTarget } from '../ui/roving-focus.js';
 
 let activeNodeContextId = null;
+// The External Interface whose marker opened the outside menu.
+let activeExternal = null;
 
 export function setSelectedLinkInputs(node1, node2) {
     const node1Input = document.getElementById('link-node1');
@@ -99,10 +103,82 @@ export function hideNodeContextMenu() {
     activeNodeContextId = null;
 }
 
+export function hideExternalContextMenu() {
+    const menu = document.getElementById('external-context-menu');
+    if (!menu) return;
+    menu.classList.add('hidden');
+    menu.setAttribute('aria-hidden', 'true');
+    activeExternal = null;
+}
+
+// The outside marker's menu, for an Instructor: Packet Capture on the Interface, and the
+// Cross-connects page focused on its Cross-connect. Opened at a client point.
+export function showExternalContextMenu(entry, point, focusFirstAction = false) {
+    hideLinkContextMenu();
+    hideNodeContextMenu();
+    const menu = document.getElementById('external-context-menu');
+    const viewport = document.querySelector('.topology-viewport');
+    if (!menu || !viewport || !entry) return;
+
+    activeExternal = entry;
+    menu.classList.remove('hidden');
+    menu.setAttribute('aria-hidden', 'false');
+
+    const rect = viewport.getBoundingClientRect();
+    const margin = 8;
+    const menuWidth = menu.offsetWidth || 220;
+    const menuHeight = menu.offsetHeight || 90;
+    const maxX = Math.max(margin, viewport.clientWidth - menuWidth - margin);
+    const maxY = Math.max(margin, viewport.clientHeight - menuHeight - margin);
+    const x = point.clientX - rect.left + 12;
+    const y = point.clientY - rect.top + 12;
+    menu.style.left = `${Math.min(Math.max(x, margin), maxX)}px`;
+    menu.style.top = `${Math.min(Math.max(y, margin), maxY)}px`;
+
+    if (focusFirstAction) {
+        const firstAction = menu.querySelector('button');
+        if (firstAction) firstAction.focus();
+    }
+}
+
+// The outside menu's keys follow the WAI-ARIA menu pattern, as the Cross-connects page's
+// menu does: Arrow Down and Up, Home and End move between its items, wrapping at the ends,
+// and Tab closes it and returns focus to the marker, as Escape does.
+function onExternalMenuKeydown(event) {
+    const items = [...event.currentTarget.querySelectorAll('[role="menuitem"]')];
+    const to = rovingTarget(event.key, items.indexOf(document.activeElement), items.length, { wrap: true, axes: 'vertical' });
+    if (to !== null) {
+        event.preventDefault();
+        items[to].focus();
+        return;
+    }
+    if (event.key === 'Tab') {
+        event.preventDefault();
+        const entry = activeExternal;
+        hideExternalContextMenu();
+        if (entry) focusExternalMarker(entry);
+    }
+}
+
+// Choose an item of the outside menu. The marker takes focus back first, as a Node's
+// panel does, and then the item acts on the Interface the menu was opened from.
+function actFromExternalMenu(act) {
+    const entry = activeExternal;
+    hideExternalContextMenu();
+    if (!entry) return;
+    focusExternalMarker(entry);
+    act(entry);
+}
+
+function focusExternalMarker(entry) {
+    appState.externalElements?.filter(d => d.key === entry.key).node()?.focus();
+}
+
 export function showNodeContextMenu(node, event, focusFirstAction = false) {
     // The Internet cloud offers no actions, so it opens no menu.
     if (node?.type === 'internet') return;
     hideLinkContextMenu();
+    hideExternalContextMenu();
 
     const menu = document.getElementById('node-context-menu');
     const viewport = document.querySelector('.topology-viewport');
@@ -195,6 +271,7 @@ export function showNodeContextMenu(node, event, focusFirstAction = false) {
 
 export function showLinkContextMenu(link, event, focusFirstAction = false) {
     hideNodeContextMenu();
+    hideExternalContextMenu();
     if (appState.linkElements) appState.linkElements.classed('selected', false);
     if (event && event.currentTarget) {
         d3.select(event.currentTarget).classed('selected', true);
@@ -308,12 +385,29 @@ export function setupLinkContextMenuListeners() {
         ));
     }
 
+    const externalCaptureButton = document.getElementById('external-capture-btn');
+    if (externalCaptureButton) {
+        externalCaptureButton.addEventListener('click', () => actFromExternalMenu(
+            entry => appState.networkConsole && appState.networkConsole.openNodeCaptureModal(entry.node)
+        ));
+    }
+
+    const externalCrossConnectsButton = document.getElementById('external-cross-connects-btn');
+    if (externalCrossConnectsButton) {
+        externalCrossConnectsButton.addEventListener('click', () => actFromExternalMenu(
+            entry => openCrossConnectsPage(entry.cross_connect ?? null)
+        ));
+    }
+
     const natTableButton = document.getElementById('node-nat-table-btn');
     if (natTableButton) {
         natTableButton.addEventListener('click', () => openPanelFromMenu(
             () => appState.packetAnalysis && appState.packetAnalysis.openNatTable()
         ));
     }
+
+    const externalMenu = document.getElementById('external-context-menu');
+    if (externalMenu) externalMenu.addEventListener('keydown', onExternalMenuKeydown);
 
     document.addEventListener('click', (event) => {
         const menuEl = document.getElementById('link-context-menu');
@@ -324,12 +418,21 @@ export function setupLinkContextMenuListeners() {
         if (nodeMenuEl && !nodeMenuEl.classList.contains('hidden') && !nodeMenuEl.contains(event.target)) {
             hideNodeContextMenu();
         }
+        const externalMenuEl = document.getElementById('external-context-menu');
+        if (externalMenuEl && !externalMenuEl.classList.contains('hidden') && !externalMenuEl.contains(event.target)) {
+            hideExternalContextMenu();
+        }
     });
 
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') {
             hideLinkContextMenu();
             hideNodeContextMenu();
+            // The outside menu's focus goes back to its marker, as a Node's menu's would to its Node.
+            const open = !document.getElementById('external-context-menu')?.classList.contains('hidden');
+            const entry = activeExternal;
+            hideExternalContextMenu();
+            if (open && entry) focusExternalMarker(entry);
         }
     });
 }

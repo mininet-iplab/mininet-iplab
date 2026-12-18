@@ -34,6 +34,12 @@ export function initRelayPathLayer(g, defs) {
             g.append('g').attr('class', 'layer-relay-paths');
         }
     }
+
+    // The marker at the end of a path lives above the Nodes and their
+    // badges, so nothing can hide it.
+    if (g.select('.layer-relay-termini').empty()) {
+        g.append('g').attr('class', 'layer-relay-termini');
+    }
 }
 
 /**
@@ -51,6 +57,37 @@ export function announceRelayPath(message) {
 }
 
 /**
+ * Say what the Lab knows about a Relay's Service that no Node of the Lab owns.
+ *
+ * With an External Interface on the relaying Router the Service may live in
+ * another Lab, so the path ends at a neutral "outside this Lab" marker; with
+ * none, nobody is known to own the address and the marker warns. Nothing is
+ * probed: this is wording by what the Lab knows.
+ *
+ * @param {object} relay - Resolved relay entity from topology payload.
+ * @returns {{outside: boolean, label: string, tooltip: string, announcement: string}}
+ */
+export function relayTerminusInfo(relay) {
+    const ip = relay.server_ip || 'Server';
+    const via = Array.isArray(relay.outside_via) ? relay.outside_via : [];
+    if (via.length > 0) {
+        const tooltip = `DHCP Service at ${ip} is outside this Lab, reached through ${via.join(', ')}`;
+        return {
+            outside: true,
+            label: `${ip} · outside this Lab`,
+            tooltip,
+            announcement: `${ip} (outside this Lab)`,
+        };
+    }
+    return {
+        outside: false,
+        label: `⚠️ ${ip} (no Node owns it)`,
+        tooltip: `DHCP Service at ${ip}: no Node in this Lab owns this address`,
+        announcement: `${ip} (no Node owns it)`,
+    };
+}
+
+/**
  * Format live region announcement for a relay.
  *
  * @param {object} relay - Resolved relay entity from topology payload.
@@ -60,9 +97,12 @@ export function formatRelayAnnouncement(relay) {
     const clients = (relay.client_nodes && relay.client_nodes.length > 0)
         ? relay.client_nodes.join(', ')
         : 'clients';
-    const target = relay.target_node
-        ? relay.target_node
-        : (relay.server_ip ? `${relay.server_ip} (Unreachable)` : 'upstream service');
+    let target = 'upstream service';
+    if (relay.target_node) {
+        target = relay.target_node;
+    } else if (relay.server_ip) {
+        target = relayTerminusInfo(relay).announcement;
+    }
 
     let familyStr = 'IPv4';
     if (relay.families && relay.families.includes(4) && relay.families.includes(6)) {
@@ -187,6 +227,7 @@ function clearRelayPathsDOM() {
     if (!layer.empty()) {
         layer.selectAll('*').remove();
     }
+    appState.g.select('.layer-relay-termini').selectAll('*').remove();
 }
 
 /**
@@ -233,10 +274,16 @@ export function renderRelayPaths() {
         );
     }
 
+    const terminiLayer = appState.g.select('.layer-relay-termini');
     if (activeRelays.length === 0) {
         layer.selectAll('*').remove();
+        terminiLayer.selectAll('*').remove();
         return;
     }
+    const activeIds = new Set(activeRelays.map(r => r.id));
+    terminiLayer.selectAll('.relay-terminus')
+        .filter(function () { return !activeIds.has(this.getAttribute('data-relay-id')); })
+        .remove();
 
     const groups = layer.selectAll('.relay-path-group')
         .data(activeRelays, d => d.id);
@@ -270,6 +317,73 @@ function appendCurvePair(container, legClass, d, markerEnd = null) {
         spline.attr('marker-end', markerEnd);
     }
     return spline;
+}
+
+/**
+ * Move a terminus marker to the nearest spot clear of every Node and badge.
+ *
+ * Tries the direction away from the clients first, then the others around
+ * the Router, each at growing distances, and keeps the first spot whose box
+ * (measured on screen, so zoom does not matter) lies inside the canvas and
+ * touches no Node, badge or the Router. The spot found last time is tried first so the marker does not
+ * hop between spots while a Node is dragged.
+ *
+ * @param {object} terminus - d3 selection of the marker group.
+ * @param {object} relay - Relay entity; remembers its last spot.
+ * @param {number} rx - Router x.
+ * @param {number} ry - Router y.
+ * @param {number} outDx - Preferred unit direction, x.
+ * @param {number} outDy - Preferred unit direction, y.
+ * @param {number} width - Marker width.
+ * @returns {{x: number, y: number}} The marker's centre.
+ */
+function placeTerminus(terminus, relay, rx, ry, outDx, outDy, width) {
+    const GAP = 8;
+    const base = Math.atan2(outDy, outDx);
+    const turns = [0, 1, -1, 2, -2, 3, -3, 4];
+    const candidates = [];
+    for (let ring = 0; ring < 4; ring++) {
+        const dist = width / 2 + 60 + ring * 50;
+        for (const turn of turns) {
+            const angle = base + turn * Math.PI / 4;
+            candidates.push({
+                x: rx + Math.cos(angle) * dist,
+                y: ry + Math.sin(angle) * dist,
+                key: `${ring}:${turn}`,
+            });
+        }
+    }
+    const remembered = candidates.findIndex(c => c.key === relay._terminusSpot);
+    if (remembered > 0) {
+        candidates.unshift(candidates.splice(remembered, 1)[0]);
+    }
+
+    const obstacles = [];
+    appState.g.selectAll('.layer-nodes .node').each(function () {
+        obstacles.push(this.getBoundingClientRect());
+    });
+
+    const canvas = appState.g.node().ownerSVGElement?.getBoundingClientRect();
+    const node = terminus.node();
+    for (const c of candidates) {
+        terminus.attr('transform', `translate(${c.x}, ${c.y})`);
+        const box = node.getBoundingClientRect();
+        const inView = !canvas || (
+            box.left >= canvas.left && box.right <= canvas.right
+            && box.top >= canvas.top && box.bottom <= canvas.bottom
+        );
+        const clear = inView && obstacles.every(o => (
+            box.right + GAP <= o.left || box.left - GAP >= o.right
+            || box.bottom + GAP <= o.top || box.top - GAP >= o.bottom
+        ));
+        if (clear) {
+            relay._terminusSpot = c.key;
+            return c;
+        }
+    }
+    const first = candidates[0];
+    terminus.attr('transform', `translate(${first.x}, ${first.y})`);
+    return first;
 }
 
 /**
@@ -325,52 +439,51 @@ export function updateRelayPathsOnTick() {
         let tx = rx + 90;
         let ty = ry - 40;
         let isReachable = false;
+        let outDx = 0.91;
+        let outDy = -0.41;
 
         if (relay.target_node && nodeMap.has(relay.target_node)) {
             const targetNode = nodeMap.get(relay.target_node);
             tx = targetNode.x;
             ty = targetNode.y;
             isReachable = true;
-        } else {
-            // Unreachable terminus: project opposite incident client links
-            if (clientNodes.length > 0 || intermediateSwitch) {
-                let avgDx = 0;
-                let avgDy = 0;
-                if (intermediateSwitch) {
-                    avgDx = rx - isx;
-                    avgDy = ry - isy;
-                } else {
-                    for (const c of clientNodes) {
-                        avgDx += rx - c.x;
-                        avgDy += ry - c.y;
-                    }
+        } else if (clientNodes.length > 0 || intermediateSwitch) {
+            // Project opposite the incident client links
+            let avgDx = 0;
+            let avgDy = 0;
+            if (intermediateSwitch) {
+                avgDx = rx - isx;
+                avgDy = ry - isy;
+            } else {
+                for (const c of clientNodes) {
+                    avgDx += rx - c.x;
+                    avgDy += ry - c.y;
                 }
-                const dist = Math.sqrt(avgDx * avgDx + avgDy * avgDy);
-                if (dist > 0.001) {
-                    tx = rx + (avgDx / dist) * 90;
-                    ty = ry + (avgDy / dist) * 90;
-                }
+            }
+            const dist = Math.sqrt(avgDx * avgDx + avgDy * avgDy);
+            if (dist > 0.001) {
+                outDx = avgDx / dist;
+                outDy = avgDy / dist;
             }
         }
 
-        const fwdCurve = getQuadraticCurve(rx, ry, tx, ty, 25);
-        appendCurvePair(forwardingGroup, 'forwarding-leg', fwdCurve.d, 'url(#relay-arrow)');
-
-        // Unreachable floating marker
+        // Terminus marker for a Service no Node of this Lab owns
+        const terminiLayer = appState.g.select('.layer-relay-termini');
+        terminiLayer.selectAll('.relay-terminus')
+            .filter(function () { return this.getAttribute('data-relay-id') === relay.id; })
+            .remove();
         if (!isReachable) {
-            const tooltip = `DHCP Service at ${relay.server_ip || 'Server'} is unreachable — no node in the topology owns this address`;
-            const terminus = forwardingGroup.append('g')
-                .attr('class', 'relay-unreachable-terminus')
+            const info = relayTerminusInfo(relay);
+            const terminus = terminiLayer.append('g')
+                .attr('class', `relay-terminus ${info.outside ? 'relay-terminus-outside' : 'relay-terminus-warning'}`)
+                .attr('data-relay-id', relay.id)
                 .attr('tabindex', '0')
                 .attr('role', 'img')
-                .attr('aria-label', tooltip)
-                .attr('transform', `translate(${tx}, ${ty})`);
+                .attr('aria-label', info.tooltip);
 
-            terminus.append('title').text(tooltip);
+            terminus.append('title').text(info.tooltip);
 
-            const labelText = `⚠️ ${relay.server_ip || 'Server'} (Unreachable)`;
-            const textWidth = Math.max(80, labelText.length * 7.5);
-
+            const textWidth = Math.max(80, info.label.length * 7.5);
             terminus.append('rect')
                 .attr('x', -textWidth / 2)
                 .attr('y', -11)
@@ -378,14 +491,18 @@ export function updateRelayPathsOnTick() {
                 .attr('height', 22)
                 .attr('rx', 4)
                 .attr('ry', 4);
-
-            terminus.append('text')
-                .text(labelText);
-
+            terminus.append('text').text(info.label);
             terminus.on('focus', () => {
-                announceRelayPath(tooltip);
+                announceRelayPath(info.tooltip);
             });
+
+            const spot = placeTerminus(terminus, relay, rx, ry, outDx, outDy, textWidth);
+            tx = spot.x;
+            ty = spot.y;
         }
+
+        const fwdCurve = getQuadraticCurve(rx, ry, tx, ty, 25);
+        appendCurvePair(forwardingGroup, 'forwarding-leg', fwdCurve.d, 'url(#relay-arrow)');
 
         // 3. Midpoint family chip
         const chipGroup = group.select('.relay-path-chip');

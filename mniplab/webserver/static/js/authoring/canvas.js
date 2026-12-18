@@ -1,6 +1,8 @@
 // The authoring canvas: drawing the Topology, one Tab stop with arrow-key
 // focus between Nodes, moving Nodes by keyboard and pointer, and the "+"
-// handle that links two Nodes.
+// handle that links two Nodes. External Interfaces are focusable items too.
+import { drawExternalStubs, placeStubs } from './external-stubs.js';
+
 const NODE_RADIUS = 30;
 const LABEL_OFFSET = 56;
 // Shift+Arrow moves a Node this far; Ctrl+Shift+Arrow, the larger step.
@@ -14,6 +16,9 @@ const DIRECTIONS = {
 };
 
 let context = null;
+// The attribute that names each kind of canvas item.
+const ITEM_ATTRIBUTES = { host: 'data-node-id', link: 'data-link-id', external: 'data-external-id' };
+const ITEM_SELECTOR = Object.values(ITEM_ATTRIBUTES).map(attribute => `#draft-canvas [${attribute}]`).join(', ');
 // The one canvas item in the Tab order: the last one focused, else the first Node.
 let tabStop = null;
 let pendingLink = null;
@@ -28,22 +33,21 @@ let clickPicked = false;
  * @returns {Element|undefined}
  */
 export function canvasItem(kind, id) {
-    const attribute = kind === 'host' ? 'data-node-id' : 'data-link-id';
+    const attribute = ITEM_ATTRIBUTES[kind] ?? ITEM_ATTRIBUTES.link;
     return [...document.querySelectorAll(`#draft-canvas [${attribute}]`)]
         .find(element => element.getAttribute(attribute) === id);
 }
 
 function itemOf(element) {
-    const item = element?.closest?.('#draft-canvas [data-node-id], #draft-canvas [data-link-id]');
+    const item = element?.closest?.(ITEM_SELECTOR);
     if (!item) return null;
-    return item.hasAttribute('data-node-id')
-        ? { kind: 'host', id: item.getAttribute('data-node-id'), element: item }
-        : { kind: 'link', id: item.getAttribute('data-link-id'), element: item };
+    const kind = Object.keys(ITEM_ATTRIBUTES).find(name => item.hasAttribute(ITEM_ATTRIBUTES[name]));
+    return { kind, id: item.getAttribute(ITEM_ATTRIBUTES[kind]), element: item };
 }
 
 // Exactly one item is reachable with Tab; the rest are reached with arrows.
 function syncTabStop() {
-    const items = [...document.querySelectorAll('#draft-canvas [data-node-id], #draft-canvas [data-link-id]')];
+    const items = [...document.querySelectorAll(ITEM_SELECTOR)];
     const current = (tabStop && canvasItem(tabStop.kind, tabStop.id))
         || document.querySelector('#draft-canvas [data-node-id]');
     for (const element of items) element.setAttribute('tabindex', element === current ? '0' : '-1');
@@ -52,6 +56,10 @@ function syncTabStop() {
 // Where an item sits: a Node's position, or the middle of a Link.
 function pointOf(item) {
     if (item.kind === 'host') return context.position(item.id);
+    // An External Interface sits beside its Node, so its Node's place serves for the arrows.
+    if (item.kind === 'external') {
+        return context.position(context.externals().find(entry => entry.id === item.id)?.nodeId);
+    }
     const link = context.links().find(entry => entry.id === item.id);
     const [first, second] = link.ends.map(end => context.position(end.node_id));
     return { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
@@ -149,6 +157,10 @@ function onKeydown(event) {
             event.preventDefault();
             context.pick(item.id);
         }
+    } else if (item.kind === 'external' && (event.key === 'Delete' || event.key === 'Backspace')) {
+        // An External Interface is removed in its Node's dialog, not on the canvas.
+        event.preventDefault();
+        context.announce('Remove an External Interface in its Node\'s dialog.');
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
         event.preventDefault();
         event.stopPropagation();
@@ -259,6 +271,12 @@ export function drawCanvas() {
             group.select('.target-label')
                 .attr('x', d.target.x - offsetX).attr('y', d.target.y - offsetY)
                 .text(`eth${d.link.ends[1].port}`);
+        });
+
+    drawExternalStubs(svg.select('.layer-externals'),
+        placeStubs(context.externals(), nodeId => context.position(nodeId), context.nodes(), context.links()), {
+            click: stub => canvasItem('external', stub.id)?.focus(),
+            open: stub => context.open('external', stub.id),
         });
 
     const nodeElements = svg.select('.layer-nodes').selectAll('g.node')
@@ -385,6 +403,7 @@ export function showSelection() {
  * @param {object} options
  * @param {() => Array<object>} options.nodes The draft's Nodes.
  * @param {() => Array<object>} options.links The draft's Links.
+ * @param {() => Array<object>} options.externals The External Interfaces, each with its Node's id.
  * @param {(nodeId: string) => {x: number, y: number}} options.position A Node's layout position.
  * @param {() => {nodeId: ?string, linkId: ?string}} options.selection What is selected.
  * @param {(node: object) => string} options.describeNode Kind and name, such as "Host h1".

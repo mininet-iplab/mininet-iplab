@@ -148,6 +148,22 @@ function vlanFields(end, id) {
 }
 
 /**
+ * Markup for a Node's External Interfaces: each one's address fields as a Link end's
+ * are, with a remove control. Only a Host's may be a DHCP client, as a Link end's may.
+ *
+ * @param {object} node A Router, Host or Speaker.
+ * @returns {string}
+ */
+export function renderExternalInterfaces(node) {
+    return (node.external_interfaces || []).map((end, index) => `<fieldset class="authoring-interface"
+            data-external-interface="${escapeHtml(end.interface_id)}">
+            <legend>External Interface ${index + 1}</legend>
+            ${addressFields(end, interfaceBase(end), node.type === 'host', true)}
+            <button type="button" class="btn-danger" data-remove-external="${index}">Remove External Interface ${index + 1}</button>
+        </fieldset>`).join('');
+}
+
+/**
  * Markup for the Interfaces of a Node: one group per Interface.
  *
  * @param {object} node

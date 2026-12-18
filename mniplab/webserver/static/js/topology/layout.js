@@ -2,6 +2,7 @@ import { appState } from '../state/app-state.js';
 import { saveLayoutToServer } from '../services/api.js';
 import { getCurrentLabName } from '../utils/dom.js';
 import { fitTransform } from './fit-rule.js';
+import { EXTERNAL_CONNECTOR_SIZE } from './external-geometry.js';
 
 export function handleGraphResize() {
     if (!appState.svg) return;
@@ -69,17 +70,40 @@ export function applyAuthoredLayout(nodes, authored) {
     return placed;
 }
 
+// The points a fit frames besides the Nodes' centres: each shown External Interface's
+// connector, and its label's box, so neither is cut at the canvas edge. The label's box is
+// read in the topology's own units, so it does not change with the zoom.
+function externalFitPoints() {
+    const points = [];
+    if (!appState.externalElements) return points;
+    appState.externalElements.each(function () {
+        const el = d3.select(this);
+        if (el.attr('display') === 'none') return;
+        const x = Number(el.select('.external-stub').attr('x2'));
+        const y = Number(el.select('.external-stub').attr('y2'));
+        points.push({ x: x - EXTERNAL_CONNECTOR_SIZE, y: y - EXTERNAL_CONNECTOR_SIZE },
+            { x: x + EXTERNAL_CONNECTOR_SIZE, y: y + EXTERNAL_CONNECTOR_SIZE });
+        const box = el.select('.external-marker-text').node().getBBox();
+        if (box.width > 0) {
+            points.push({ x: box.x, y: box.y }, { x: box.x + box.width, y: box.y + box.height });
+        }
+    });
+    return points;
+}
+
 export function fitTopology() {
     if (!appState.g || !appState.svg) return;
 
     const viewport = appState.svg.node().parentElement;
     const fullWidth = viewport.clientWidth;
     const fullHeight = viewport.clientHeight;
-    const points = appState.nodeElements ? appState.nodeElements.data()
+    const nodePoints = appState.nodeElements ? appState.nodeElements.data()
         .filter(d => Number.isFinite(d.x) && Number.isFinite(d.y)) : [];
 
-    if (!points.length || fullWidth === 0 || fullHeight === 0) return;
+    if (!nodePoints.length || fullWidth === 0 || fullHeight === 0) return;
 
+    const points = [...nodePoints, ...externalFitPoints()]
+        .filter(p => Number.isFinite(p.x) && Number.isFinite(p.y));
     appState.svg.attr('width', fullWidth).attr('height', fullHeight);
     appState.svg.transition()
         .duration(750)

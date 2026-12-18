@@ -221,3 +221,79 @@ class AuthoringInterfacesBrowserTests(AuthoringPageCase):
             page.get_by_role("textbox", name="Rename core").fill("h1")
             page.get_by_label("Catalog name").click()
             expect(self._node(page, "core")).to_be_visible()
+
+    def _external_interfaces(self, page: Page, name: str) -> list[dict]:
+        saved = self._saved_draft(page)
+        node = next(item for item in saved["topology"]["nodes"] if item["name"] == name)
+        return node.get("external_interfaces", [])
+
+    def test_add_external_interface_on_a_router_saves_its_address_fields(self) -> None:
+        """A Router's External Interface takes the Link end's address fields, and no DHCP or MAC."""
+        with self.signed_in_page() as page:
+            self._seed(page, LINKED, LINKS, address_family="dual")
+            self._open_node(page, "r1")
+            dialog = page.locator("#host-dialog")
+            dialog.get_by_role("button", name="Add External Interface").click()
+            external = dialog.get_by_role("group", name="External Interface 1")
+            expect(external).to_be_visible()
+            expect(external.get_by_label("DHCPv4 client")).to_have_count(0)
+            expect(external.get_by_label("MAC address, optional")).to_have_count(0)
+            external.get_by_label("IPv4 address and prefix").fill("198.51.100.2/24")
+            external.get_by_label("IPv6 address and prefix").fill("2001:db8:ee::2/64")
+            page.keyboard.press("Escape")
+            [entry] = self._external_interfaces(page, "r1")
+            self.assertEqual((entry["ipv4"], entry["ipv6"]), ("198.51.100.2/24", "2001:db8:ee::2/64"))
+            self.assertTrue(entry["interface_id"].startswith("if-"))
+            self.assertEqual(self._saved_draft(page)["schema_version"], 4)
+
+    def test_a_hosts_external_interface_can_be_a_dhcp_client(self) -> None:
+        with self.signed_in_page() as page:
+            self._seed(page, LINKED, LINKS, address_family="ipv4")
+            self._open_node(page, "h1")
+            dialog = page.locator("#host-dialog")
+            dialog.get_by_role("button", name="Add External Interface").click()
+            external = dialog.get_by_role("group", name="External Interface 1")
+            external.get_by_label("DHCPv4 client").check()
+            expect(external.get_by_label("IPv4 address and prefix")).to_be_disabled()
+            page.keyboard.press("Escape")
+            [entry] = self._external_interfaces(page, "h1")
+            self.assertTrue(entry["dhcp4"])
+            self.assertFalse(entry.get("ipv4"))
+
+    def test_remove_external_interface_drops_it_from_the_definition(self) -> None:
+        with self.signed_in_page() as page:
+            self._seed(page, LINKED, LINKS, address_family="ipv4")
+            self._open_node(page, "r1")
+            dialog = page.locator("#host-dialog")
+            for address in ("198.51.100.2/24", "198.51.100.3/24"):
+                dialog.get_by_role("button", name="Add External Interface").click()
+                dialog.get_by_role("group", name=re.compile("External Interface")).last.get_by_label(
+                    "IPv4 address and prefix").fill(address)
+            dialog.get_by_role("button", name="Remove External Interface 1").click()
+            expect(dialog.get_by_role("group", name="External Interface 2")).to_have_count(0)
+            page.keyboard.press("Escape")
+            [entry] = self._external_interfaces(page, "r1")
+            self.assertEqual(entry["ipv4"], "198.51.100.3/24")
+
+    def test_an_invalid_external_interface_address_is_reported_on_its_field(self) -> None:
+        with self.signed_in_page() as page:
+            self._seed(page, LINKED, LINKS, address_family="ipv4")
+            self._open_node(page, "r1")
+            dialog = page.locator("#host-dialog")
+            dialog.get_by_role("button", name="Add External Interface").click()
+            dialog.get_by_role("group", name="External Interface 1").get_by_label(
+                "IPv4 address and prefix").fill("not-an-address")
+            page.keyboard.press("Escape")
+            fix = page.get_by_role("button", name=re.compile("Enter a valid IPv4"))
+            expect(fix).to_be_visible(timeout=15000)
+            fix.click()
+            expect(page.locator("#host-dialog")).to_be_visible()
+            page.locator("#node-dialog-error-summary").get_by_role("link").click()
+            external = page.locator("#host-dialog").get_by_role("group", name="External Interface 1")
+            expect(external.get_by_label("IPv4 address and prefix")).to_be_focused()
+
+    def test_external_interfaces_are_not_offered_on_a_switch(self) -> None:
+        with self.signed_in_page() as page:
+            self._seed(page, LINKED, LINKS)
+            self._open_node(page, "s1")
+            expect(page.locator("#host-dialog").get_by_role("button", name="Add External Interface")).to_be_hidden()

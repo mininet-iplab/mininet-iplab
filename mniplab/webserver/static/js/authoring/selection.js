@@ -4,6 +4,7 @@ import { escapeHtml } from '../utils/dom.js';
 import { renderFrrAddresses } from './interfaces.js';
 import { madeAt } from './drawing.js';
 import { describeRouterNat, outsideInterfaceNames } from './router-nat.js';
+import { shortNameOf } from './external-stubs.js';
 
 const SERVICES = [['dhcp', 'DHCP'], ['dns', 'Authoritative DNS'], ['resolver', 'Resolver'], ['relay', 'DHCP Relay']];
 
@@ -42,7 +43,7 @@ function natDetails(node) {
 }
 
 function nodeDetails(node) {
-    const interfaces = context.links()
+    const linked = context.links()
         .flatMap(link => link.ends.map((end, index) => ({ link, end, peer: link.ends[1 - index] })))
         .filter(({ end }) => end.node_id === node.id)
         .sort((a, b) => a.end.port - b.end.port)
@@ -52,6 +53,15 @@ function nodeDetails(node) {
                 + `${escapeHtml(name)}</button> <span class="authoring-selection-addresses">`
                 + `${escapeHtml(addressesOf(end))}${escapeHtml(outsideNote(end))}</span></li>`;
         });
+    // A Canvas draft's own External Interfaces; the Node dialog opens each one. The name holds the
+    // visible short name (WCAG 2.5.3) and differs from the canvas stub's, so neither hides the other.
+    const external = context.externals()
+        .filter(entry => entry.nodeId === node.id && !entry.readOnly)
+        .map(entry => `<li><button type="button" class="authoring-link-button" data-external-id="${escapeHtml(entry.id)}"`
+            + ` aria-label="External Interface ${escapeHtml(shortNameOf(entry))} on ${escapeHtml(node.name)}">`
+            + `${escapeHtml(shortNameOf(entry))}</button> <span class="authoring-selection-addresses">`
+            + `${escapeHtml(entry.addresses.join(', ') || 'no address yet')}</span></li>`);
+    const interfaces = [...linked, ...external];
     const services = SERVICES.filter(([field]) => node[field]).map(([, label]) => label);
     const related = context.relationships(node.id).map(item => `<li>${escapeHtml(item.text)}</li>`);
     return [
@@ -117,6 +127,7 @@ export function renderSelection() {
  * @param {(link: object) => string} options.linkTitle Such as "Link between h1 and r1".
  * @param {(end: object) => string} options.interfaceName Such as "r1-eth0".
  * @param {(nodeId: string) => Array<{text: string}>} options.relationships A Node's relationships.
+ * @param {() => Array<object>} options.externals The External Interfaces, each with its Node's id.
  * @param {(kind: string, id: string, trigger: Element) => void} options.edit Open the item's dialog.
  * @param {(nodeId: string, trigger: Element) => void} options.addresses Open the Node's Addresses… popover.
  * @param {(nodeId: string, trigger: Element) => void} options.connect Start linking this Node.
@@ -143,5 +154,7 @@ export function initSelection(options) {
     document.getElementById('selection-details').addEventListener('click', event => {
         const button = event.target.closest('button[data-link-id]');
         if (button) context.focusLink(button.dataset.linkId);
+        const external = event.target.closest('button[data-external-id]');
+        if (external) context.edit('external', external.dataset.externalId, external);
     });
 }

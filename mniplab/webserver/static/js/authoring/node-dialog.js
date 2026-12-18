@@ -5,7 +5,9 @@ import { parseAddress, parseCidr } from './addresses.js';
 import { createZoneSpec } from './dns-zones.js';
 import { closeInfoTips, initInfoTips } from './info-tip.js';
 import { HOSTED_CAS, rpkiServiceError } from './rpki-services.js';
-import { bindInterfaces, interfaceControlId, nodeInterfaces, renderInterfaces } from './interfaces.js';
+import {
+    bindInterfaces, interfaceControlId, nodeInterfaces, renderExternalInterfaces, renderInterfaces,
+} from './interfaces.js';
 import { interfaceChoices } from './relationships.js';
 import { outsideInterfaceNames, renameRouterNatInterfaces } from './router-nat.js';
 import { blankGenerator, createGlobalGenerator, generatorErrors } from './route-generators.js';
@@ -603,29 +605,46 @@ export function validateNode(node, draft, seenNames = new Map()) {
                     message: 'Enter six colon-separated hex octets, such as aa:bb:cc:dd:ee:01, or leave it blank.',
                 };
             }
-            for (const family of ['4', '6']) {
-                if (end[`dhcp${family}`] && end[`ipv${family}`]) {
-                    return {
-                        ...target,
-                        controlId: interfaceControlId(end, `ipv${family}`),
-                        message: `A DHCPv${family} client Interface has no static IPv${family} address.`,
-                    };
-                }
-                const addr = end[`ipv${family}`];
-                if (addr) {
-                    const parsed = addr.includes('/') ? parseCidr(addr) : null;
-                    if (!parsed || parsed.family !== Number(family)) {
-                        return {
-                            ...target,
-                            controlId: interfaceControlId(end, `ipv${family}`),
-                            message: `Enter a valid IPv${family} address with a prefix length, for example ${family === '4' ? '192.0.2.1/24' : '2001:db8::1/64'}.`,
-                        };
-                    }
-                }
+            const addressIssue = endAddressIssue(end, target);
+            if (addressIssue) return addressIssue;
+        }
+    }
+    for (const external of node.external_interfaces || []) {
+        const addressIssue = endAddressIssue(external, target);
+        if (addressIssue) return addressIssue;
+    }
+
+    return null;
+}
+
+/**
+ * The first address a Link end or an External Interface gets wrong, as the dialog words it.
+ *
+ * @param {object} end A Link end, or an External Interface, with the fields both have.
+ * @param {object} target The Node target to complete with the control and the message.
+ * @returns {object|null} The target, or null when both families are fine.
+ */
+function endAddressIssue(end, target) {
+    for (const family of ['4', '6']) {
+        if (end[`dhcp${family}`] && end[`ipv${family}`]) {
+            return {
+                ...target,
+                controlId: interfaceControlId(end, `ipv${family}`),
+                message: `A DHCPv${family} client Interface has no static IPv${family} address.`,
+            };
+        }
+        const addr = end[`ipv${family}`];
+        if (addr) {
+            const parsed = addr.includes('/') ? parseCidr(addr) : null;
+            if (!parsed || parsed.family !== Number(family)) {
+                return {
+                    ...target,
+                    controlId: interfaceControlId(end, `ipv${family}`),
+                    message: `Enter a valid IPv${family} address with a prefix length, for example ${family === '4' ? '192.0.2.1/24' : '2001:db8::1/64'}.`,
+                };
             }
         }
     }
-
     return null;
 }
 
@@ -810,6 +829,22 @@ function renderRouterNat(node, draft) {
     }).join('');
 }
 
+// The Node kinds that may hold External Interfaces, as net.addExternalInterface accepts.
+const EXTERNAL_INTERFACE_TYPES = ['router', 'host', 'speaker'];
+
+function renderNodeExternals(node, draft) {
+    const allowed = EXTERNAL_INTERFACE_TYPES.includes(node.type);
+    document.getElementById('node-external-interfaces').hidden = !allowed;
+    const list = document.getElementById('node-external-list');
+    list.innerHTML = allowed ? renderExternalInterfaces(node) : '';
+    showAddressFamily(list, draft.address_family);
+    bindInterfaces(list, {
+        endOf: interfaceId => (node.external_interfaces || []).find(item => item.interface_id === interfaceId),
+        clearError: clearFieldError,
+        changed: () => nodeDialogDeps?.updateDirtyState(),
+    });
+}
+
 function renderNodeInterfaces(node, draft) {
     const interfaces = nodeInterfaces(node, draft.topology.links, draft.topology.nodes);
     const list = document.getElementById('node-interfaces-list');
@@ -859,6 +894,7 @@ export function openNodeDialog(nodeId, hasError = false) {
     document.getElementById('host-y').value = position.y ?? '';
     const activeTab = setVisibleTabs(node.type);
     renderNodeInterfaces(node, draft);
+    renderNodeExternals(node, draft);
     const others = draft.topology.nodes.filter(other => other.id !== nodeId);
     const isRouter = node.type === 'router';
     document.getElementById('host-gateways').hidden = !['host', 'container'].includes(node.type);
@@ -1417,6 +1453,30 @@ export function initNodeDialog(deps) {
         updateDirtyState();
         renderSubinterfaces(node, draft);
         document.getElementById('router-add-subinterface').focus();
+    });
+    document.getElementById('node-add-external').addEventListener('click', () => {
+        const node = current();
+        const draft = getDraft();
+        if (!node || !draft) return;
+        const interfaceId = `if-${randomUuid().replaceAll('-', '').slice(0, 12)}`;
+        node.external_interfaces ||= [];
+        node.external_interfaces.push({ interface_id: interfaceId, ipv4: '', ipv6: '' });
+        updateDirtyState();
+        renderNodeExternals(node, draft);
+        renderCanvas();
+        document.querySelector(`[data-external-interface="${interfaceId}"] input[data-field]:not([disabled])`)?.focus();
+    });
+    document.getElementById('node-external-list').addEventListener('click', event => {
+        const button = event.target.closest('[data-remove-external]');
+        const node = current();
+        const draft = getDraft();
+        if (!node || !draft || !button) return;
+        node.external_interfaces.splice(Number(button.dataset.removeExternal), 1);
+        if (!node.external_interfaces.length) delete node.external_interfaces;
+        updateDirtyState();
+        renderNodeExternals(node, draft);
+        renderCanvas();
+        document.getElementById('node-add-external').focus();
     });
     document.getElementById('router-add-vrf').addEventListener('click', () => {
         const node = current();

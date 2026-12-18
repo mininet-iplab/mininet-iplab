@@ -21,7 +21,7 @@ Learners need nothing but a browser.
 - **Web UI**: live Topology (D3.js) with in-browser Terminals (xterm.js)
 - **Packet Capture**: live capture on an Interface with full protocol decode (tshark), and a Router's NAT Table
 - **Classroom server** (`python -m mniplab serve`): Instructor and Learner logins; either one Lab the whole class shares, or simultaneous Group Labs (Multi-Lab Mode), one per Group, with Assignments and a Class Overview
-- **Cross-connects**: join the External Interfaces of several Labs into one segment, and extend it over VXLAN Uplinks to other Mininet-IPLab servers or real equipment (Multi-Lab Mode)
+- **Cross-connects**: connect Labs to each other, to other Mininet-IPLab servers, or to real equipment over VXLAN (Multi-Lab Mode)
 - **Lab Authoring**: draw a Lab in the browser, try it in a Preview Lab, and publish it into the Lab Catalog
 - **Extended CLI**: `link_config`, `iperf3`, `show_leases`, `show_cache`, and more
 
@@ -159,6 +159,9 @@ with no Lab running.
   [How big a class?](#how-big-a-class) to raise it.
 - The Instructor assigns each Group its Lab Examples and follows every Group
   from the Class Overview. See [docs/web-ui.md](docs/web-ui.md#multi-lab-mode).
+- The Instructor can connect Groups' Labs to each other on the **Cross-connects**
+  page, such as an ISP's Lab to its customer's. Try it with `transit-isp-lab` and
+  `transit-customer-lab`.
 
 > ⚠️ Do not run `python -m mniplab cleanup` while `serve` is up: it stops every
 > Group's Lab.
@@ -253,6 +256,7 @@ See [docs/web-ui.md](docs/web-ui.md) for the full configuration reference, all a
 | [docs/DHCP.md](docs/DHCP.md) | DHCP Service: Pools, Reservations, DHCPv6 and Router Advertisements, Relay, CLI and Web UI surfaces |
 | [docs/DNS.md](docs/DNS.md) | DNS Services: Authoritative Zones, Secondary replication, the Resolver, DNSSEC, CLI and Web UI surfaces |
 | [docs/web-ui.md](docs/web-ui.md) | Web UI usage, `.env` configuration, API and WebSocket reference |
+| [docs/CROSS_CONNECTS.md](docs/CROSS_CONNECTS.md) | Cross-connects over VXLAN Uplinks: other servers, real equipment, a class over several servers |
 | [docs/RPKI.md](docs/RPKI.md) | RPKI Services: the RPKI CA and its Hosted CAs, ROAs and ASPAs, the Validator, Route Origin Validation in FRR, CLI and Web UI surfaces |
 | [docs/EXABGP.md](docs/EXABGP.md) | ExaBGP speakers: setup, FIFO control, per-neighbor routes, IPv6 peering |
 | [docs/api-reference.md](docs/api-reference.md) | Python class and method reference |

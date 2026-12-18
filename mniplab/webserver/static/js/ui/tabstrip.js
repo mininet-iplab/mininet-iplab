@@ -10,8 +10,11 @@ import { closeWorkspaceMonitor, syncWorkspaceView } from './workspace-view.js';
 import { labKeyFromLocation, syncUrlToLabKey } from '../lab/routing.js';
 import { inspectGroup } from '../lab/instructor-dashboard.js';
 import { renderInstructorConnections } from '../lab/instructor-connections.js';
+import { setCrossConnectsPageShown } from '../lab/cross-connects-page.js';
 
 const tabs = [];
+// Tabs that show a class-wide page rather than a Lab: no Lab is bound while one is selected.
+const CLASS_WIDE_TABS = ['overview', 'cross-connects'];
 let keyboardBound = false;
 let groups = [];
 let currentTab = null;
@@ -38,6 +41,7 @@ export async function startLabTabstrip() {
     strip.appendChild(tablist);
     if (appState.currentUserRole === 'instructor') {
         tabs.push(makeTab('overview', 'Overview', 'instructor-dashboard', undefined));
+        tabs.push(makeTab('cross-connects', 'Cross-connects', 'cross-connects-page', undefined));
         tablist.appendChild(tabs[0]);
         // Overview needs no Group lookup. Select it before the dashboard
         // round-trip so a reload never paints the own-Lab workspace first.
@@ -72,6 +76,7 @@ export async function startLabTabstrip() {
 
 export function stopLabTabstrip() {
     bindingRevision++;
+    setCrossConnectsPageShown(false);
     groupPicker?.destroy();
     groupPicker = null;
     const strip = document.getElementById('lab-tabstrip');
@@ -111,6 +116,12 @@ function filterGroupOptions() {
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
         .map(group => ({ value: group.name, label: group.name,
             description: group.lab ? 'Lab running' : 'No Lab running' })));
+}
+
+// Select the Cross-connects tab, which shows the Cross-connects page (Instructor, Multi-Lab Mode).
+export function selectCrossConnectsTab() {
+    const tab = tabs.find(item => item.dataset.labGroup === 'cross-connects');
+    if (tab) selectTab(tab);
 }
 
 export function selectGroupTab(groupName) {
@@ -179,7 +190,7 @@ function markSelected(tab) {
     // Overview is selected and the Lab panel must already be hidden.
     const overview = document.getElementById('instructor-dashboard');
     const main = document.getElementById('main');
-    if (tab.dataset.labGroup === 'overview') {
+    if (CLASS_WIDE_TABS.includes(tab.dataset.labGroup)) {
         syncUrlToLabKey(null);
         // The Overview claims the space between the tab strip and the footer;
         // #main (flex:1 1 0) must be collapsed or it steals the height and the
@@ -188,7 +199,7 @@ function markSelected(tab) {
         // etc.) live inside #lab-tabpanel → #main, and display:none
         // would hide them too. A zero-height, overflow-hidden box still lets
         // the position:fixed modals reach the viewport.
-        if (overview) overview.style.display = '';
+        if (overview) overview.style.display = tab.dataset.labGroup === 'overview' ? '' : 'none';
         if (main) {
             main.style.flex = '0 0 0';
             main.style.height = '0';
@@ -209,14 +220,17 @@ function markSelected(tab) {
             labPanel.setAttribute('aria-labelledby', tab.id);
         }
     }
+    // The Cross-connects page has its own panel; showing it starts its listing poll.
+    setCrossConnectsPageShown(tab.dataset.labGroup === 'cross-connects');
     syncWorkspaceView();
     renderInstructorConnections();
 }
 
 async function selectTab(tab) {
     const revision = ++bindingRevision;
-    if (tab.dataset.labGroup !== 'overview') groupPicker?.select(tab.dataset.labGroup);
-    if (tab.dataset.labGroup === 'overview') {
+    const classWide = CLASS_WIDE_TABS.includes(tab.dataset.labGroup);
+    if (!classWide) groupPicker?.select(tab.dataset.labGroup);
+    if (classWide) {
         // Back on the Instructor's own Lab: the Labs feed is authoritative
         // again, so lift the binding guard.
         appState.boundGroup = null;

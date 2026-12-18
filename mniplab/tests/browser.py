@@ -12,6 +12,7 @@ is optional and the unprivileged suite must collect without it.
 import asyncio
 import contextlib
 import os
+import re
 import socket
 import threading
 import time
@@ -53,6 +54,11 @@ from mniplab.webserver.auth import active_sessions, create_session
 
 # Names a folder to save review screenshots in; unset, no screenshot is taken.
 MNIPLAB_TEST_SCREENSHOTS = "MNIPLAB_TEST_SCREENSHOTS"
+
+
+# WCAG 2.2 target size (minimum) is 24 by 24 CSS pixels. Chromium can report a
+# box laid out at 24 px as 23.99998, so size checks allow that rounding.
+MIN_TARGET_PX = 24 - 0.01
 
 
 def free_port() -> int:
@@ -280,6 +286,53 @@ def box_of(locator: Locator) -> FloatRect:
     box = locator.bounding_box()
     assert box is not None, f"{locator} takes no room on the page"
     return box
+
+
+class HeldReply:
+    """The first GET reply to a URL, kept back so a test decides when it lands.
+
+    The server answers at once, so the reply says what was true when it was
+    asked for: released after a later request, it is a slow, older reply.
+    """
+
+    def __init__(self, page: Page, url: str | re.Pattern[str], body: str | None = None) -> None:
+        """Hold the next GET to ``url``; every later request passes.
+
+        Args:
+            page: The page that sends the request.
+            url: The URL, glob or regular expression to hold.
+            body: The JSON to reply with; by default the server's own reply.
+        """
+        self._body = body
+        self._page = page
+        self._asked = False
+        self._held: list[tuple[Route, Any]] = []
+        page.route(url, self._handle)
+
+    def _handle(self, route: Route) -> None:
+        if self._asked or route.request.method != "GET":
+            route.fallback()
+            return
+        self._asked = True
+        self._held.append((route, None if self._body is not None else route.fetch()))
+
+    def wait(self) -> None:
+        """Wait until the server has answered the held request."""
+        deadline = time.monotonic() + 10
+        while not self._held:
+            assert time.monotonic() < deadline, "the page never sent the request to hold"
+            self._page.wait_for_timeout(20)
+
+    def release(self) -> None:
+        """Let the reply reach the page, and wait until the page has drawn what it does with it."""
+        self.wait()
+        route, response = self._held[0]
+        with self._page.expect_event("requestfinished", lambda request: request == route.request):
+            if response is None:
+                route.fulfill(content_type="application/json", body=self._body)
+            else:
+                route.fulfill(response=response)
+        self._page.wait_for_timeout(100)
 
 
 # The account menu's item roles. Playwright's own role alias is not public, so

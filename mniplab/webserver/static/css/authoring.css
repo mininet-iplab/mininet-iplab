@@ -1053,6 +1053,11 @@
     stroke-dasharray: 6 4;
 }
 
+/* A script's External Interface is drawn beside the canvas's own, with a dashed connector. */
+#draft-canvas .external-interface.from-code .external-connector-port {
+    stroke-dasharray: 4 3;
+}
+
 #draft-canvas .node-tag {
     fill: var(--text-muted);
     font-size: 12px;

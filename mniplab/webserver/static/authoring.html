@@ -201,6 +201,7 @@
                             <g id="draft-canvas-g">
                                 <g class="layer-links"></g>
                                 <g class="layer-labels"></g>
+                                <g class="layer-externals"></g>
                                 <g class="layer-relations" aria-hidden="true"></g>
                                 <g class="layer-nodes"></g>
                                 <g class="layer-link-items"></g>
@@ -785,6 +786,12 @@
                 </fieldset>
                 <div id="node-interfaces-list"></div>
                 <p id="node-interfaces-empty" class="authoring-empty-state" hidden>No Links connected to this Node.</p>
+                <fieldset id="node-external-interfaces" tabindex="-1" hidden aria-describedby="node-external-interfaces-help">
+                    <legend>External Interfaces <button class="btn-icon info-tip" data-info-for="node-external-interfaces-help" data-topic="External Interfaces"></button></legend>
+                    <p id="node-external-interfaces-help" class="authoring-note">Interfaces whose far end is outside this Lab. Each is connected to a Cross-connect while the Lab runs; until then it has no carrier. Addresses are optional.</p>
+                    <div id="node-external-list"></div>
+                    <button type="button" id="node-add-external" class="btn-secondary">Add External Interface</button>
+                </fieldset>
             </div>
 
             <div class="authoring-dialog-actions">

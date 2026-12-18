@@ -3,15 +3,16 @@
 // server records them by running the script against a stand-in network.
 
 /**
- * Turn a recorded drawing into canvas Nodes and Links.
+ * Turn a recorded drawing into canvas Nodes, Links and External Interfaces.
  *
  * A Python draft's Nodes are keyed by name, as its Layout is. A Code
  * section's Nodes are keyed ``code:<name>``, apart from the canvas's own IDs,
  * and its Links reach canvas Nodes by their names.
  *
- * @param {{nodes: Array<object>, links: Array<object>}} drawing The server's drawing.
+ * @param {{nodes: Array<object>, links: Array<object>, external_interfaces: Array<object>}} drawing
+ *     The server's drawing.
  * @param {?Array<object>} canvasNodes A Canvas draft's own Nodes; null for a Python draft.
- * @returns {{nodes: Array<object>, links: Array<object>}}
+ * @returns {{nodes: Array<object>, links: Array<object>, externals: Array<object>}}
  */
 export function drawnItems(drawing, canvasNodes) {
     const fromCode = canvasNodes !== null;
@@ -28,7 +29,11 @@ export function drawnItems(drawing, canvasNodes) {
         })),
         line: link.line, readOnly: true, fromCode,
     }));
-    return { nodes, links };
+    const externals = (drawing.external_interfaces || []).map((entry, index) => ({
+        id: `drawn-external-${index}`, nodeId: idOf(entry.node), interface: entry.interface,
+        addresses: entry.addresses, line: entry.line, readOnly: true, fromCode,
+    }));
+    return { nodes, links, externals };
 }
 
 /**

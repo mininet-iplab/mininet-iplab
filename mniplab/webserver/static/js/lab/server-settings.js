@@ -1,5 +1,5 @@
 // Server settings: the Limits an Instructor changes while the class runs,
-// and the Learner accounts added on the page.
+// the Learner accounts added on the page, and this server's Uplink address.
 //
 // Offered under `serve` only, to an Instructor. The server checks every
 // value, so the dialog shows its refusal against the field it names and
@@ -20,6 +20,7 @@ import {
 import { trapFocus } from '../utils/focus-trap.js';
 import { showConfirmModal } from '../utils/modal.js';
 import { bindMenuButton } from '../ui/menu-button.js';
+import { refreshCrossConnectsPageNow } from './cross-connects-page.js';
 
 let focusTrap = null;
 let bound = false;
@@ -61,6 +62,7 @@ export function applyServerSettingsAvailability(role) {
     document.getElementById('server-settings-close').addEventListener('click', closeServerSettings);
     document.getElementById('server-settings-form').addEventListener('submit', save);
     document.getElementById('server-settings-add-login').addEventListener('submit', add);
+    document.getElementById('server-settings-network-form').addEventListener('submit', saveNetwork);
     bindTabs();
     // The explanations are there on request, not in the way: a disclosure, as
     // in Packet Capture.
@@ -188,13 +190,17 @@ function render(limits) {
 async function openServerSettings() {
     clearErrors();
     setStatus('');
+    clearUplinkError();
+    setNetworkStatus('');
     const dialog = modal();
     try {
         const response = await getServerSettings();
         if (!response.ok) {
             setStatus('Could not read the server settings. Please try again.');
         } else {
-            render((await response.json()).limits);
+            const described = await response.json();
+            render(described.limits);
+            renderNetwork(described.uplink_address);
         }
     } catch (_) {
         setStatus('Could not reach the server. Check your connection.');
@@ -246,6 +252,85 @@ async function save(event) {
         setStatus('Saved. The new Limits apply now.');
     } catch (_) {
         setStatus('Could not reach the server. Nothing was changed.');
+    }
+}
+
+// --- Network --------------------------------------------------------------
+
+// The Uplink address as the server holds it, '' when unset: what Save compares the field with.
+let shownUplink = '';
+
+function uplinkInput() {
+    return document.getElementById('server-settings-uplink-address');
+}
+
+function setNetworkStatus(text) {
+    document.getElementById('server-settings-network-status').textContent = text;
+}
+
+function clearUplinkError() {
+    uplinkInput().removeAttribute('aria-invalid');
+    const error = document.getElementById('server-settings-uplink-address-error');
+    error.textContent = '';
+    error.hidden = true;
+}
+
+function showUplinkError(message) {
+    const input = uplinkInput();
+    const error = document.getElementById('server-settings-uplink-address-error');
+    error.textContent = message;
+    error.hidden = false;
+    input.setAttribute('aria-invalid', 'true');
+    setNetworkStatus('Not saved. Nothing was changed.');
+    input.focus();
+}
+
+// The address the server holds, and whether the server's environment pins it. Pinned, the
+// field is read-only and says whose it is; the note behind its ⓘ lists this server's own addresses.
+function renderNetwork(uplink) {
+    shownUplink = uplink.value || '';
+    const input = uplinkInput();
+    input.value = shownUplink;
+    input.readOnly = uplink.pinned;
+    const pinned = document.getElementById('server-settings-uplink-address-pinned');
+    pinned.textContent = uplink.pinned
+        ? "This address is set by the server's environment, so it cannot be changed here."
+        : '';
+    pinned.hidden = !uplink.pinned;
+    const addresses = uplink.addresses || [];
+    document.getElementById('server-settings-uplink-addresses').textContent = addresses.length
+        ? `${addresses.join(', ')}.`
+        : 'none found.';
+}
+
+// An empty field is sent as '': the server clears the address, back to .env or unset.
+async function saveNetwork(event) {
+    event.preventDefault();
+    clearUplinkError();
+    const typed = uplinkInput().value.trim();
+    if (typed === shownUplink) {
+        setNetworkStatus('Nothing to save: the Uplink address was not changed.');
+        return;
+    }
+    try {
+        const response = await saveServerSettings({}, typed);
+        if (response.status === 422) {
+            const refusal = await response.json();
+            showUplinkError(refusal.detail);
+            return;
+        }
+        if (!response.ok) {
+            setNetworkStatus('Could not save. Nothing was changed.');
+            return;
+        }
+        renderNetwork((await response.json()).uplink_address);
+        // The Cross-connects page reads this address for its menu and its Uplink dialog: reread it now.
+        await refreshCrossConnectsPageNow();
+        setNetworkStatus(shownUplink
+            ? `Saved. This server's Uplink address is ${shownUplink}.`
+            : "Saved. This server's Uplink address is unset.");
+    } catch (_) {
+        setNetworkStatus('Could not reach the server. Nothing was changed.');
     }
 }
 

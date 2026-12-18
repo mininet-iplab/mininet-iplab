@@ -59,7 +59,7 @@ The main page displays your network topology using an interactive D3.js visualiz
 
 - **Nodes**: Routers (blue), hosts (green), switches (orange), Speakers (purple), Container Hosts (Docker blue)
 - **Service badges**: A Node offering a Service carries a badge above it: `DHCP`, `DHCPv6`, or `DHCP · DHCPv6`; `DNS` or `DNS · SECONDARY`; a teal `RESOLVER`; and a stacked `DHCP RELAY` badge listing the Subnets a Relay covers. Selecting a badge (mouse, or focus and `Enter`) opens that Service's panel; the badge's label says what it reveals
-- **Relay Paths**: When a Lab declares a DHCP Relay, the relayed exchange (client Subnet, relaying Router, upstream Service) is drawn as a dashed overlay with a v4/v6 chip at its midpoint. Hover or focus the Relay badge to preview one path; select the Router to pin every path through it, and select a node with no Relay to unpin. A Service address no Node owns ends the path at an **unreachable** marker naming the address
+- **Relay Paths**: When a Lab declares a DHCP Relay, the relayed exchange (client Subnet, relaying Router, upstream Service) is drawn as a dashed overlay with a v4/v6 chip at its midpoint. Hover or focus the Relay badge to preview one path; select the Router to pin every path through it, and select a node with no Relay to unpin. A Service in another Lab (the relaying Router has an External Interface) ends the path at an *outside this Lab* marker naming the address and the Interface it is reached through; an address no Node owns, with no External Interface, ends at a warning marker. The marker stays clear of Nodes and badges and above them
 - **Links**: Gray lines representing connections
 - **Layout**: Auto-arranged for readability; drag nodes to reposition
 - **Zoom**: Scroll to zoom in/out
@@ -431,6 +431,8 @@ Set these via environment variables or `.env` file:
 | `MNIPLAB_LAB_MODE` | `single` | `single` (one Lab for everyone) or `multi` (a Lab per Group — see [Multi-Lab Mode](#multi-lab-mode)). **Read at startup only** — change it and restart; there is no live switch, and a restart comes up with no Lab alive. |
 | `MNIPLAB_LAB_CAP` | `4` | Multi-Lab Mode only: the most Labs alive at once on this host. Refuses Group and Instructor alike; Single-Lab Mode is a cap of one whatever this says. |
 | `MNIPLAB_LAB_BUILDER_TIMEOUT` | `60` | Max seconds allowed for a Lab to build and report ready before timing out |
+| `MNIPLAB_UPLINK_ADDRESS` | _(unset)_ | Pins this server's Uplink address, the one a far end sends VXLAN to, so the **Network** tab of [Server settings](#network) shows it read-only. Set it there instead unless a deployment must fix it. Behind a NAT, the address the far end reaches this machine on. The tunnel uses it as its local end only when this host holds it. See [Ports for VXLAN Uplinks](install.md#ports-for-vxlan-uplinks). |
+| `MNIPLAB_CROSSCONNECT_RSTP` | `true` | Whether Cross-connect bridges run RSTP on their server Uplinks (see [A class over several servers](CROSS_CONNECTS.md#a-class-over-several-servers)). For debugging only, to rule RSTP out; read from the environment or `.env` only, at start, never in Server settings. **Every server in a class must run the same version and the same setting.** A server with RSTP off on a ring floods it until the ring probe cuts it. |
 | `MNIPLAB_ENVIRONMENT` | `development` | Set to `production` to enforce stricter security checks |
 | `MNIPLAB_ENV_FILE` | `.env` | The env file a Lab and the web server read their settings from, resolved against the working directory. A shell export only — it names the file, so it cannot come from one. Lets two web servers run from one checkout, each with its own settings. |
 | `MNIPLAB_ALLOW_DEFAULT_PASSWORD` | `false` | Allow default password in production (demos only) |
@@ -503,8 +505,8 @@ On `serve` the Instructor can also author new Lab Examples with
 ## Server settings
 
 On `serve`, **Server settings** in the Instructor's account menu opens a
-dialog with two tabs, **Limits** and **Accounts** (below). The Limits tab
-changes six Limits while the class runs: Terminals per Session, Terminals
+dialog with three tabs, **Limits**, **Accounts** and **Network** (below). The
+Limits tab changes six Limits while the class runs: Terminals per Session, Terminals
 on the whole server, the idle Terminal timeout (which also sets how long a
 Terminal waits for a reloaded page and how long a Packet Capture runs on after
 its last viewer), the idle Session timeout, Sessions per login, and, in
@@ -528,7 +530,9 @@ has no such dialog.
 
 Routes: `GET` and `PUT /api/admin/server-settings` (Instructor only). `GET`
 reports, per Limit, `value`, `started_with`, `min`, `max` and `pinned`; `PUT`
-takes `{"limits": {name: number | null}}`, `null` clearing the Limit.
+takes `{"limits": {name: number | null}}`, `null` clearing the Limit. The
+Uplink address travels beside them, under `uplink_address` (see
+[Network](#network)).
 
 ### Accounts
 
@@ -572,6 +576,31 @@ already a login); `GET /api/admin/logins/{name}/password` reads a page-added
 login's password back; `POST /api/admin/logins/{name}/reset` returns the name
 and a new password; `DELETE /api/admin/logins/{name}` removes the login. Reset
 and remove answer 404 for an `.env` account or a name that is no login.
+
+### Network
+
+The third tab, **Network**, holds the one address far ends send VXLAN to: this
+server's **Uplink address** (see [VXLAN Uplinks](CROSS_CONNECTS.md)). Type it once and
+choose **Save**. Nothing is detected or used until you do.
+
+- Behind a NAT (Docker, OrbStack, a cloud VM), type the address of the machine as
+  the far end reaches it, not the server's own. Under the field the tab lists this
+  server's own addresses as a hint only; they are never filled in for you.
+- **Save** with the field empty clears the address: it falls back to the value in
+  `.env`, or to none. With no address, **Add Uplink…** is disabled on the
+  Cross-connects page with its reason, and the route refuses the same way.
+  Cross-connects within one Host machine never need an address.
+- A change is refused while any Cross-connect has an Uplink, and names them: their
+  far ends were given the old address, so take those Uplinks off first.
+- An exported `MNIPLAB_UPLINK_ADDRESS` pins the field. It then shows read-only
+  with the note *set by the server's environment*. A saved address wins over
+  `.env`, as the Limits do, and survives a restart in `settings.json`.
+
+Routes: the same `GET` and `PUT /api/admin/server-settings` as the Limits. `GET`
+answers `uplink_address` with its `value` (`null` when unset), whether the
+environment `pinned` it and the server's own `addresses`. `PUT` takes
+`"uplink_address"` beside `"limits"`: an address, or `""` to clear it. A value
+that is not an IP address is refused with 422 naming the field.
 
 ## Instructor and Learner logins
 
@@ -642,7 +671,7 @@ In Multi-Lab Mode:
   sidebar with a **Start** on each entry, its Lab's Topology, Terminals and
   Lab Prompt, and **Stop Lab**. A **Group** badge in the header names it.
 - **The Instructor's Class Overview** shows a table headed Group, Lab, Lab status,
-  Sessions, Terminals and Last learner input. Running/Stopped describes the
+  Sessions, Terminals, Last learner input and Cross-connect. Running/Stopped describes the
   Lab independently of the number of signed-in Sessions. Search by Group/Lab
   name or filter Lab status and presence separately; updates preserve Group
   order. Narrow tables reflow into rows with visible field labels.
@@ -685,6 +714,68 @@ In Multi-Lab Mode:
   retried separately. Labs started after the confirmation opens are excluded.
   With no running Labs, the button is disabled.
 - Stopping the server stops every Lab; it restarts with none alive.
+
+### Connecting Labs to a Cross-connect
+
+A **Cross-connect** joins Labs of different Groups, as if their Routers were plugged
+into one switch. Use it for a lesson where separate networks meet, such as an ISP and
+its customer.
+
+A Lab can be connected if its Lab Example has an **External Interface**. Add one on a
+Node's **Interfaces** tab in Lab Authoring, or with
+[`net.addExternalInterface(...)`](api-reference.md#method-addexternalinterface) in a
+script. Until the Instructor connects it, that Interface is down and the Lab runs on its
+own. The first connection needs the `openvswitch` module on the host
+(`sudo modprobe openvswitch`).
+
+**Connect two Labs.** The shipped Transit ISP Lab and Transit Customer Lab are made to
+meet:
+
+1. In the Class Overview, use **Assign…** to give one Group the Transit ISP Lab and
+   another the Transit Customer Lab. Each Group starts its Lab.
+2. Open the **Cross-connects** tab and choose **New Cross-connect…**.
+3. Tick both Labs, keep or change the suggested name, and choose **Make Cross-connect**.
+4. Follow each Lab's Guide to bring up the BGP session between them.
+
+**The Cross-connects page** has a list of Cross-connects on the left and two views of
+them:
+
+- **Diagram** draws the chosen Cross-connect with its Labs and Uplinks.
+- **Matrix** shows every Lab against every Cross-connect, for a whole class at a glance.
+
+Details of the chosen Cross-connect are below the view. To change something, open the
+menu of the item itself, by click, tap or Enter:
+
+| Item | What its menu does |
+|---|---|
+| Cross-connect | Edit its members, add an Uplink, make this server the hub, or remove it |
+| Lab, or its line | **Disconnect** takes the Lab off the Cross-connect. **Disable** cuts its link but keeps it there, to show a failure. **Open Lab** opens its tab |
+| Uplink | Show the values or config for the far end, disable or remove it |
+
+**What a Learner sees.** The Topology draws an External Interface as a short line ending
+in a connector, with its state:
+
+| State | Meaning |
+|---|---|
+| no carrier | Not connected to a Cross-connect |
+| link up, far end up | Connected, and another Lab or an Uplink's far end is running |
+| link up, far end down | Connected, but nothing is running at the other end |
+| disabled | The Instructor cut its link |
+
+A Learner sees the Cross-connect's name but not which Groups are on it. Packet Capture
+works on an External Interface; Link Config does not.
+
+**Good to know**
+
+- **Duplicates warn, and never block.** Two Labs using the same address or AS number are
+  marked **DUPLICATE**. You can connect them anyway.
+- **Connections are not remembered.** Stopping a Lab or the server disconnects it. A
+  Cross-connect goes when its last Lab leaves, with its Uplinks.
+- An External Interface can be on one Cross-connect at a time.
+- Cross-connects exist only in Multi-Lab Mode.
+
+To reach another server or real equipment, add a VXLAN Uplink: see
+[Cross-connects Beyond One Server](CROSS_CONNECTS.md).
 
 ## API Endpoints
 
@@ -851,6 +942,293 @@ Response: { "group": "bob", "example_ids": ["ospf-lab", "static-lab"] }
 404 no such Group can log in; 400 an id names no Lab Example in the catalog
 ```
 
+### Cross-connects
+
+Instructor only, and only in Multi-Lab Mode: in Single-Lab Mode each route
+answers `404 "Cross-connects exist only in Multi-Lab Mode"`, and a Learner is
+refused with `403`. An External Interface is named by its Lab's `key`, its
+Node and its Interface.
+
+**List** every Group, and the Cross-connects with their members. A Group
+with no running Lab is listed as `stopped`, with no External Interfaces
+```
+GET /api/admin/cross-connects
+
+Response: { "cross_connects": [ {"name": "transit", "members": [
+                {"group": "alice", "example": "transit-isp-lab", "key": "cb28",
+                 "node": "isp1", "interface": "isp1-eth1", "disabled": false,
+                 "far_end": "down"} ],
+              "uplinks": [], "duplicates": [] } ],
+            "groups": [ {"group": "alice", "example": "transit-isp-lab", "status": "running",
+                "key": "cb28", "external_interfaces": [ {"node": "isp1", "interface": "isp1-eth1",
+                    "addresses": ["100.64.0.1/29", "2001:db8:ffff::1/64"], "connected": true,
+                    "cross_connect": "transit"} ]} ],
+            "uplink_address": null }
+```
+
+A member's `disabled` is true while its carrier is cut. Its `far_end` is `up` when
+another member of its Cross-connect is running and not disabled, or when any of the
+Cross-connect's Uplinks is up and not disabled, and `down` otherwise. An Uplink
+carries `far_end_state`, `last_heard_seconds`, `far_end_window_seconds`, `disabled` and
+`disabled_reason` (`"ring found"` or `null`),
+described under the Uplink routes below.
+
+A Cross-connect's `duplicates` lists every duplicate the Instructor must know of, from two
+sources. `"source": "groups"` is a duplicate among its enabled members, under the same rule as the
+preview below (one address on two members, or one Autonomous System on two Labs), named by
+the Groups that hold it: `{"kind": "address", "value": "100.64.0.1", "members": ["alice", "bob"],
+"source": "groups"}`. `"source": "far_end"` is an address a far end was seen using that one
+member holds: `{"kind": "address", "value": "100.64.0.2", "members": ["alice"],
+"source": "far_end", "far_end": "192.0.2.2"}`. Its `members` names only this server's Lab,
+by its Group (or by its Lab Example's name when no Group owns it), never a Group on the far
+side, and `far_end` is the Uplink's far end.
+
+**Preview a Cross-connect** over its members. `name` is a Cross-connect's
+name, or `null` to suggest a free `class<n>`; a name already in use previews an
+add to that Cross-connect, unless `create` is `true`, which answers `409` for a
+name already in use. Changes nothing. A new Cross-connect needs at least
+one member
+```
+POST /api/admin/cross-connects/preview
+Content-Type: application/json
+
+{ "name": "transit", "members": [ {"key": "cb28", "node": "isp1", "interface": "isp1-eth1"} ] }
+
+Response: { "name": "transit", "members": [ {"group": "alice", "example": "transit-isp-lab",
+                "key": "cb28", "node": "isp1", "interface": "isp1-eth1",
+                "addresses": ["100.64.0.1/29"], "asns": [64500], "connecting": true} ],
+            "duplicates": [ {"kind": "address", "value": "100.64.0.1",
+                        "members": ["alice/isp1/isp1-eth1", "bob/ce1/ce1-eth1"]} ] }
+```
+A duplicate's `kind` is `address` (one address on two members) or `asn` (one Autonomous System in two Labs), in the preview and in the listing alike. Both leave out a disabled member, so a member whose `disabled` is `true` is in neither.
+
+**Create** a Cross-connect over its members, connecting every one or none
+```
+POST /api/admin/cross-connects
+Content-Type: application/json
+
+{ "name": "transit", "members": [ {"key": "cb28", "node": "isp1", "interface": "isp1-eth1"},
+                                  {"key": "dd51", "node": "ce1", "interface": "ce1-eth1"} ],
+  "confirm": true, "seen_duplicates": [ ... ] }
+
+Response: { "name": "transit", "members": [ ... ] }
+409 { "detail": "Connecting ... would make a duplicate ...; confirm the duplicates to connect anyway", "duplicates": [ ... ], "members": [ ... ] }
+400 { "detail": "Could not connect ce1/ce1/ce1-eth1: ...; nothing was connected" }
+```
+`name` may be omitted or `null` to suggest a free name. A name already in use
+is refused with `409`: add to that Cross-connect instead. A member already on
+another Cross-connect is refused with `409`, which names it.
+
+`seen_duplicates` is the `duplicates` list the page's preview showed; it is optional and is needed only when there are duplicates. Without `"confirm": true`, a create with duplicates is refused with 409, and nothing connects. A confirmed create also goes ahead only while the duplicates now are the same as `seen_duplicates`, compared as sets of kind, value and members. Otherwise it is refused with 409, and nothing connects. A refusal that carries duplicates also carries the Cross-connect's
+`members` as they now stand, so the page can show them again and be confirmed
+afresh.
+
+**Add** External Interfaces to a Cross-connect that exists, connecting every one or none
+```
+POST /api/admin/cross-connects/{name}/members
+Content-Type: application/json
+
+{ "members": [ {"key": "dd51", "node": "ce1", "interface": "ce1-eth1"} ],
+  "confirm": true, "seen_duplicates": [ ... ] }
+
+Response: { "name": "transit", "members": [ ... ] }
+409 { "detail": "...", "duplicates": [ ... ], "members": [ ... ] }
+```
+A name that is not a Cross-connect is refused with `404`. A member already on
+this Cross-connect is refused with `400`, and one already on another with `409`,
+which names it. Duplicates and `confirm` follow the rules of a create.
+
+**Edit members**: set a Cross-connect to hold exactly the External Interfaces listed, connecting
+every new one and disconnecting every one left out, all or none
+```
+PUT /api/admin/cross-connects/{name}/members
+Content-Type: application/json
+
+{ "members": [ {"key": "cb28", "node": "isp1", "interface": "isp1-eth1"},
+               {"key": "dd51", "node": "ce1", "interface": "ce1-eth1"} ],
+  "confirm": true, "seen_duplicates": [ ... ] }
+
+Response: { "name": "transit", "members": [ ... ] }
+409 { "detail": "...", "duplicates": [ ... ], "members": [ ... ] }
+400 { "detail": "Could not connect alice/isp1/isp1-eth1: ...; nothing was connected" }
+404 { "detail": "No Cross-connect named transit" }
+```
+`members` is the whole list the Cross-connect should hold, not an addition to it. Every check
+runs before the first change. A connect or disconnect that fails is undone, so the
+Cross-connect is as it was before the call, and the `400` says whether anything was connected
+or changed. An empty list disconnects every Lab and removes the Cross-connect, as the remove
+route does, and answers `{"name", "members": []}`. If a member will not come off, that is
+refused with `400` and `labs_disconnected`, the member that stayed is named, and the
+Cross-connect stays.
+
+`confirm` and `seen_duplicates` work as they do on a create. A name that is not a Cross-connect,
+or a listed member whose Lab is not running, is refused with `404`. A member repeated in the
+list, or one its Lab does not have, is refused with `400`. A member already on another
+Cross-connect is refused with `409`, which names it, and `duplicates` and `members` are empty.
+An unconfirmed duplicate, or one that has changed since the page's preview, is refused with
+`409` carrying `duplicates` and `members` as they now stand.
+
+**Disconnect** an External Interface from the Cross-connect it is drawn on
+```
+POST /api/admin/cross-connects/{name}/disconnect
+Content-Type: application/json
+
+{ "key": "cb28", "node": "isp1", "interface": "isp1-eth1" }
+
+Response: { "key": "cb28", "node": "isp1", "interface": "isp1-eth1", "connected": false }
+```
+An External Interface on another Cross-connect than `{name}` is refused with `404`,
+and nothing is disconnected.
+
+**Remove** a Cross-connect, taking every member off it
+```
+DELETE /api/admin/cross-connects/{name}
+
+Response: { "name": "transit", "labs_disconnected": 2 }
+404 { "detail": "No Cross-connect named transit" }
+400 { "detail": "Disconnected 1 Lab from transit; alice/ce1/ce1-eth1 would not disconnect", "labs_disconnected": 1 }
+```
+`labs_disconnected` counts the distinct Labs that had a member disconnected, so a Lab
+with two members on the Cross-connect counts once. A member that will not disconnect
+stays on the Cross-connect, and the `400` names it and carries the count of
+Labs that were disconnected; the others are disconnected. An Uplink is removed first,
+so a refused Uplink leaves every member where it was.
+
+A Lab that is not running is refused with `404`, and a Cross-connect name or
+External Interface that is refused with `400`.
+
+**Give a Cross-connect an Uplink**: a VXLAN tunnel to one far end, another
+Mininet-IPLab server (`server`) or real equipment (`equipment`). A Cross-connect
+may have several, one per far end, each with its own VNI. Every member's External Interface goes to MTU 1450 over an
+IPv4 far end, or 1430 over IPv6, and a Lab connected later gets the same; with several
+Uplinks, the smallest of their MTUs, which the listing gives as `member_mtu` (null with
+no Uplink). `port`
+is the UDP port both ends use, 4789 by default. `mtu`, when given, replaces the
+default for every member; it must be from 1280 up to the family default. VXLAN
+is **unencrypted**. A keepalive keeps a NAT's entry open, and is sent every 15 seconds;
+what it is depends on the far end. To a `server` Uplink it is an Ethernet frame sent
+through the tunnel, which the far server counts and drops, so no Lab sees it; both
+servers need this version for the far server to count it. To `equipment` it is a
+one-byte UDP datagram to the far end's port, which keeps the NAT's entry open without
+putting a frame on the device's network: the datagram reaches the device's VXLAN port
+and is dropped as too short.
+```
+POST /api/admin/cross-connects/{name}/uplinks
+Content-Type: application/json
+
+{ "kind": "server", "far_end": "192.0.2.2", "vni": 4242, "port": 4789, "mtu": null,
+  "pass_dhcp_ra": false }
+
+Response: { "name": "transit", "uplink": { "kind": "server", "far_end": "192.0.2.2",
+            "vni": 4242, "port": 4789, "mtu": 1450, "far_end_state": "down",
+            "last_heard_seconds": null, "far_end_window_seconds": 45, "disabled": false,
+            "pass_dhcp_ra": false, "snippets": null } }
+400 { "detail": "The MTU must be between 1280 and 1450 for this far end" }
+400 { "detail": "transit already has an Uplink to 192.0.2.2 (VNI 4242)" }
+400 { "detail": "VNI 4242 is already used by the Uplink on other" }
+400 { "detail": "The DHCP and RA flag applies only to an equipment Uplink; a server Uplink carries every message" }
+404 { "detail": "No Cross-connect named transit" }
+```
+`far_end_state` is a hint from the tunnel's traffic, not a health check. A `server`
+Uplink reads `up` while the keepalive frames counted on its own Cross-connect grew within three
+keepalive intervals, the window `far_end_window_seconds` gives (45 seconds at the
+default 15-second interval), and `down` otherwise, including before anything
+has arrived. `last_heard_seconds` says how long ago they last grew, or `null` when
+they never have. An `equipment` Uplink reads `no_frames_yet` until a frame arrives
+from the device, then `up` for good: it is never `down`. `disabled` is `true` while
+the Uplink is disabled, and disabling stops this server's keepalives, so the far
+server's Uplink reads `down`. The counters are sampled every 5 seconds, whether or not
+anything reads the listing, and growth is dated to the sample that first sees it, so
+`last_heard_seconds` can run up to 5 seconds behind the far end, and a tunnel reads
+`up` for at most one window plus 5 seconds after it goes quiet.
+
+An `equipment` Uplink has the DHCP and RA filter unless `pass_dhcp_ra` is `true`.
+The flag defaults to `false`, and is set at creation, or toggled later with the
+route below. Only an `equipment` Uplink may set it: a `server` Uplink carries
+every message. The `uplink` in the answers carries `pass_dhcp_ra`, and, for
+`equipment`, `snippets`: one entry per device, each with its `device` id, its
+`label` and the rendered `text`. For a `server` Uplink, `snippets` is `null`.
+```
+PUT /api/admin/cross-connects/{name}/uplinks/{vni}/pass-dhcp-ra
+Content-Type: application/json
+
+{ "pass_dhcp_ra": true }
+
+Response: { "name": "transit", "uplink": { "kind": "equipment", "far_end": "192.0.2.2",
+            "vni": 4242, "port": 4789, "mtu": 1450, "far_end_state": "no_frames_yet",
+            "last_heard_seconds": null, "far_end_window_seconds": 45, "disabled": false,
+            "pass_dhcp_ra": true, "snippets": [ ... ] } }
+400 { "detail": "A server Uplink carries every message, so it has no DHCP and RA flag to set" }
+404 { "detail": "Cross-connect transit has no Uplink with VNI 4242" }
+```
+
+**Remove** a Cross-connect's Uplink. The far end is cut off, and every member's
+MTU becomes the smallest of the Uplinks left, or returns to 1500 with none. The Cross-connect and its members stay.
+```
+DELETE /api/admin/cross-connects/{name}/uplinks/{vni}
+
+Response: { "name": "transit", "uplink": null }
+404 { "detail": "Cross-connect transit has no Uplink with VNI 4242" }
+400 { "detail": "Could not take the Uplink off transit: ...; nothing was removed" }
+```
+
+**Mark** a Cross-connect as this server's hub, or clear the mark: the page's *This server is the
+hub* checkbox. The mark gives the Cross-connect's bridge hub priority for RSTP, which makes this
+server the root, so RSTP blocks a spoke-to-spoke link and never one of the hub's Uplinks
+```
+PUT /api/admin/cross-connects/{name}/hub
+Content-Type: application/json
+
+{ "hub": true }
+
+Response: { "name": "transit", "hub": true }
+404 { "detail": "No Cross-connect named transit" }
+400 { "detail": "RSTP is off on this server, so no Cross-connect can be the hub" }
+400 { "detail": "Could not set the RSTP priority of transit: ..." }
+```
+`hub` is `true` to mark the Cross-connect and `false` to clear the mark. The mark needs RSTP on
+(see [A class over several servers](CROSS_CONNECTS.md#a-class-over-several-servers)); with it off, the route is
+refused with `400`. A Host machine that refuses the priority leaves the mark as it was.
+
+**Disable** an External Interface on its Cross-connect: its carrier is cut, and it stays
+a member, so its line stays drawn. Repeating the call changes nothing. **Enable** restores
+the carrier and changes nothing else.
+```
+POST /api/admin/cross-connects/members/disable
+Content-Type: application/json
+
+{ "key": "cb28", "node": "isp1", "interface": "isp1-eth1" }
+
+Response: { "key": "cb28", "node": "isp1", "interface": "isp1-eth1", "disabled": true }
+```
+`POST /api/admin/cross-connects/members/enable` takes the same body and answers with
+`"disabled": false`. A Lab that is not running, or an External Interface that is not on a
+Cross-connect, is refused with `404`. A failure to change the host end is refused with
+`400`, and the carrier stays as it was.
+
+**Disable** a Cross-connect's Uplink: its device goes down and its keepalive stops. Its far
+end, VNI, port, MTU and filter are kept, so **Enable** restores it as it was. Repeating the
+call changes nothing.
+```
+POST /api/admin/cross-connects/{name}/uplinks/{vni}/disable
+
+Response: { "name": "transit", "uplink": { "kind": "server", "far_end": "192.0.2.2",
+            "vni": 4242, "port": 4789, "mtu": 1450, "far_end_state": "down",
+            "last_heard_seconds": 52, "far_end_window_seconds": 45, "disabled": true,
+            "pass_dhcp_ra": false, "snippets": null } }
+404 { "detail": "No Cross-connect named transit" }
+404 { "detail": "Cross-connect transit has no Uplink" }
+400 { "detail": "Could not disable the Uplink on transit: ..." }
+```
+`POST /api/admin/cross-connects/{name}/uplinks/{vni}/enable` answers the same way with
+`"disabled": false`; its `far_end_state` reads `down` until the far server's keepalives
+arrive again.
+
+An Uplink goes with its Cross-connect: removing the Cross-connect, or the last
+member leaving it, takes the Uplink down too. A Lab that stops does the same
+when it is the last member. Uplinks are not remembered across a server restart.
+Both routes are Instructor only, and a Learner never sees an Uplink.
+
 ### Topology
 
 **Get Topology**
@@ -883,6 +1261,13 @@ Response:
 The top-level `translators` list names each Router with Router NAT and the
 outside Interface it translates on (`[{"node": "r1", "interface": "r1-eth1"}]`);
 it is empty in a Lab with no Router NAT.
+
+The top-level `external_interfaces` list has each External Interface's `node`,
+`interface` and `addresses`, and its connection state, the same for every viewer:
+`state` is `no_carrier`, `link_up` (with `far_end`, `up` or `down`) or `disabled`.
+A `link_up` or `disabled` entry also carries `cross_connect`, the name of the
+Cross-connect it is on, and `far_end_window_seconds`, how long a far end may stay
+quiet before it reads `down`. A viewer never gets a Group name or another Lab.
 
 Each node also carries `services` (the Service names it offers),
 `service_details` (per Service: `name`, `badge`, `families`), and `relays`
@@ -1462,5 +1847,6 @@ The Web UI is built with accessibility in mind (targeting WCAG 2.2 AA), but manu
 - [Quick Start Guide](QUICKSTART.md) - Getting started with CLI and web UI
 - [Creating Labs](CREATE_LAB.md) - Building custom topologies
 - [Instructor Lab Authoring](lab-authoring.md) - Drawing, previewing and publishing Labs in the browser
+- [Cross-connects Beyond One Server](CROSS_CONNECTS.md) - VXLAN Uplinks to other servers and real equipment
 - [DHCP Service](DHCP.md) and [DNS Service](DNS.md) - What the Service panels operate on
 - [Examples](../examples/) - Sample lab topologies
