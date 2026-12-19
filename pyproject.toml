@@ -53,6 +53,8 @@ web = [
 ]
 dev = [
     "pytest>=8.0.0",          # runs the unit and integration suites
+    "pytest-xdist>=3.5.0",    # runs the unit tier in parallel (-n auto); the
+                               # integration and browser tiers stay serial
     "httpx2>=0.1.0",          # Starlette's TestClient requires it; the plain-httpx
                                # fallback works but Starlette deprecates it, so this
                                # is the correct choice rather than a workaround

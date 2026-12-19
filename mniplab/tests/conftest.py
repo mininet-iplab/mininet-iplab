@@ -150,6 +150,21 @@ def _switches_need_requires_ovs(
         monkeypatch.setattr("mniplab.net.ensure_ovs_available", _undeclared_switch)
 
 
+@pytest.fixture(autouse=True)
+def _shared_host_tests_run_alone(request: pytest.FixtureRequest) -> None:
+    """Fail an integration or browser test run under pytest-xdist, before it starts anything.
+
+    Parallel runs are for the unit tier: these tests share the host's Labs,
+    ports and Open vSwitch with every other one.
+    """
+    node = request.node
+    if os.environ.get("PYTEST_XDIST_WORKER") and (
+        node.get_closest_marker("integration") or node.get_closest_marker("browser")
+    ):
+        pytest.fail("integration and browser tests share the host; run them without -n",
+                    pytrace=False)
+
+
 @pytest.fixture
 def command_recorder() -> CommandRecorder:
     """Return a recorder capturing commands a node would execute."""
@@ -277,13 +292,30 @@ def _browser_area_errors(items) -> list:
     return errors
 
 
-def pytest_collection_modifyitems(config, items):
-    """Check browser areas, add unit markers to unmarked tests and skip unavailable ones."""
-    del config
+def pytest_configure(config: pytest.Config) -> None:
+    """Under pytest-xdist, schedule by group, so -n alone keeps each group on one worker.
 
+    The controller picks the scheduler from ``dist``; each worker re-reads the
+    command line, so it is told separately to send its tests' group names.
+    """
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        config.option.loadgroup = True
+    elif getattr(config.option, "numprocesses", None) and config.option.dist in ("no", "load"):
+        config.option.dist = "loadgroup"
+
+
+def pytest_collection_modifyitems(config, items):
+    """Check browser areas, group and mark tests, and skip unavailable ones."""
     errors = _browser_area_errors(items)
     if errors:
         raise pytest.UsageError("\n".join(errors))
+
+    # A unit test that declares requires_root makes real links on the host, so
+    # two of them on two pytest-xdist workers collide on a name; they share one.
+    if config.pluginmanager.hasplugin("xdist"):
+        for item in items:
+            if item.get_closest_marker("requires_root"):
+                item.add_marker(pytest.mark.xdist_group("host"))
 
     for item in items:
         if (
@@ -341,6 +373,10 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     and the next run then fails dozens of tests far from that cause. A Lab
     still running is refused the same way, since the tests would sweep it.
     """
+    # A pytest-xdist worker's exit message never reaches the terminal; there,
+    # _shared_host_tests_run_alone fails each integration test instead.
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        return
     if not any(item.get_closest_marker("integration") for item in session.items):
         return
     leftovers = _host_leftovers()

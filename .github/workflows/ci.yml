@@ -78,4 +78,4 @@ jobs:
               --exclude mniplab/tests
 
       - name: Run unit suite inside the lab image
-        run: docker compose run -T --rm mniplab pytest -m unit -rs
+        run: docker compose run -T --rm mniplab pytest -m unit -rs -n auto

@@ -323,19 +323,19 @@ class RecoverNamespaceAnchorPidTests(unittest.TestCase):
     falling back to the launcher's own pid instead of raising.
     """
 
-    def _spawn_wrapper(self, child_shell: str):
-        """Spawn a real process that forks exactly one real child.
+    def _spawn_wrapper(self, child_shell: str, children: int = 1):
+        """Spawn a real process and wait until it has forked ``children`` real children.
 
         Mirrors ``unshare --fork``'s shape: the returned process is alive in
         the caller's pid namespace and has, at the kernel level, exactly one
-        task in ``/proc/<pid>/task/<pid>/children``.
+        task (by default) in ``/proc/<pid>/task/<pid>/children``.
         """
         proc = subprocess.Popen(['sh', '-c', child_shell])
         deadline = time.monotonic() + 2.0
         children_path = f'/proc/{proc.pid}/task/{proc.pid}/children'
         while time.monotonic() < deadline:
             with open(children_path) as f:
-                if f.read().split():
+                if len(f.read().split()) >= children:
                     break
             time.sleep(0.01)
         self.addCleanup(self._reap, proc)
@@ -368,7 +368,7 @@ class RecoverNamespaceAnchorPidTests(unittest.TestCase):
             _recover_namespace_anchor_pid(proc.pid, 'h1')
 
     def test_raises_when_the_launcher_has_more_than_one_child(self):
-        wrapper = self._spawn_wrapper('sleep 5 & sleep 5 & wait')
+        wrapper = self._spawn_wrapper('sleep 5 & sleep 5 & wait', children=2)
 
         with self.assertRaises(NamespaceError):
             _recover_namespace_anchor_pid(wrapper.pid, 'h1')

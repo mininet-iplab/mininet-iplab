@@ -104,8 +104,9 @@ when capabilities are present and otherwise skip automatically.
 ### Automated Tests
 
 ```bash
-# Unit suite: fast, unprivileged, runs anywhere without Docker or root (~1 minute)
-pytest -m unit
+# Unit suite: fast, unprivileged, runs anywhere without Docker or root; in
+# parallel on every core (~1 minute), or about 3 minutes without -n
+pytest -m unit -n auto
 
 # Browser suite: frontend UI and API tests driven via Playwright (~10 minutes)
 pytest -m browser
@@ -236,7 +237,7 @@ Prevents orphaned xterm processes.
    pylint mniplab/ --disable=all --enable=E,F
    mypy mniplab/ --ignore-missing-imports
    mypy mniplab/ --ignore-missing-imports --disallow-untyped-defs --exclude mniplab/tests
-   pytest -m unit
+   pytest -m unit -n auto
    ```
 4. **Verify manually or with integration tests** using at least one example lab if the environment supports it:
    ```bash

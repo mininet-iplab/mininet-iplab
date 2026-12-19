@@ -148,7 +148,7 @@ the dev container mounts from `/lib/modules` but cannot load for you.
 unnecessary, and every command in this project's docs assumes you are already root.
 
 ```bash
-python -m pytest -m unit -q                      # fast, unprivileged unit suite
+python -m pytest -m unit -q -n auto              # fast, unprivileged unit suite, on every core
 python -m pytest -m browser -q                   # frontend UI and API suite
 python -m pytest -m integration                  # privileged integration suite (real daemons)
 python -m mniplab cleanup                        # between lab runs
