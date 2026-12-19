@@ -38,6 +38,7 @@ def _examples_dir() -> str:
 
 
 @pytest.mark.unit
+@pytest.mark.requires_root
 class DNSSECLabTopologyTests(unittest.TestCase):
     """Unit tests for DNSSEC flagship lab topology, hierarchy, and layout."""
 

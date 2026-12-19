@@ -2,6 +2,9 @@
 
 import os
 import unittest
+
+import pytest
+
 from mniplab.cli import mnIPLabCLI
 from mniplab.constants import LABS_DIR
 from mniplab.net import mnIPLab
@@ -83,6 +86,7 @@ class TestLabHostsFile(unittest.TestCase):
         finally:
             net.stop()
 
+    @pytest.mark.requires_root
     def test_update_hosts_file_writes_to_lab_hosts_file(self) -> None:
         """update_hosts_file writes to the Lab's own hosts file."""
         net = mnIPLab(topo=None, controller=None, lab_key="l3")

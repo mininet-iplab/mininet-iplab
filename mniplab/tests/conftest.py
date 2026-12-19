@@ -10,7 +10,7 @@ from functools import lru_cache
 
 import pytest
 
-from mniplab.constants import LABS_DIR
+from mniplab.constants import CROSS_CONNECT_PREFIX, LABS_DIR, NETNS_DIR, UPLINK_PREFIX
 from mniplab.tests.fakes import CommandRecorder, FakeIntf, FakeNode
 
 KEYMGR_STUB = """#!/usr/bin/env python3
@@ -63,16 +63,56 @@ sys.exit(0)
 """
 
 
-from typing import Iterator
+from typing import Any, Iterator
+
+# Commands that read or change the host's network. A unit test that runs one
+# for real passes only on a host shaped like this container (OVS present, a
+# Lab's devices absent), so it is refused; a test that fakes subprocess, or
+# patches the function calling it, never gets here. A test that means to use
+# the host says so with requires_root.
+HOST_COMMANDS = frozenset({
+    "bridge", "ethtool", "ip", "ip6tables", "iptables", "mnexec", "nft",
+    "ovs-appctl", "ovs-ofctl", "ovs-vsctl", "sysctl", "tc", "vtysh",
+})
+
+
+def _command_name(args: Any) -> str:
+    """Return the program a Popen call would run, as a bare name."""
+    if isinstance(args, (str, bytes)):
+        args = os.fsdecode(args).split()
+    first = os.fsdecode(args[0]) if args else ""
+    return os.path.basename(first)
+
+
+class _HostCommandGuard(subprocess.Popen):
+    """A Popen that refuses HOST_COMMANDS, installed for unit tests."""
+
+    def __init__(self, args: Any, *rest: Any, **kwargs: Any) -> None:
+        name = _command_name(args)
+        if name in HOST_COMMANDS:
+            raise AssertionError(
+                f"a unit test ran the host command {name!r} for real ({args!r}); "
+                "fake it, or patch the function that calls it"
+            )
+        super().__init__(args, *rest, **kwargs)
+
+
+# Modules that took their own reference with ``from subprocess import Popen``,
+# which patching ``subprocess.Popen`` alone does not reach.
+_OWN_POPEN = ("mininet.util", "mininet.node", "mininet.clean", "mniplab.namespace")
 
 
 @pytest.fixture(autouse=True)
 def _unit_test_environment(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[None]:
-    """Enable daemon bypass and stubs for tests carrying the unit mark."""
+    """Enable daemon bypass and stubs, and refuse host commands, for unit tests."""
     if request.node.get_closest_marker("unit") is not None:
         monkeypatch.setenv("MNIPLAB_SKIP_DAEMON_PROBES", "1")
+        if request.node.get_closest_marker("requires_root") is None:
+            monkeypatch.setattr(subprocess, "Popen", _HostCommandGuard)
+            for module in _OWN_POPEN:
+                monkeypatch.setattr(f"{module}.Popen", _HostCommandGuard)
 
         if shutil.which("keymgr") is None:
             stubs_dir = tempfile.mkdtemp(prefix="mniplab_test_stubs_")
@@ -88,6 +128,26 @@ def _unit_test_environment(
             return
 
     yield
+
+
+def _undeclared_switch(timeout: int = 0) -> None:
+    """Refuse a switch to a test that did not declare requires_ovs."""
+    del timeout
+    raise AssertionError(
+        "this test builds a switch or a Cross-connect but is not marked requires_ovs; "
+        "mark it, so a host without Open vSwitch skips it instead of hanging"
+    )
+
+
+@pytest.fixture(autouse=True)
+def _switches_need_requires_ovs(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make a privileged test that builds a switch declare requires_ovs."""
+    node = request.node
+    if node.get_closest_marker("requires_root") and not node.get_closest_marker("requires_ovs"):
+        monkeypatch.setattr("mniplab.kernel.ensure_ovs_available", _undeclared_switch)
+        monkeypatch.setattr("mniplab.net.ensure_ovs_available", _undeclared_switch)
 
 
 @pytest.fixture
@@ -256,6 +316,43 @@ def pytest_collection_modifyitems(config, items):
 
         if item.get_closest_marker("requires_browser") and not browser_ok:
             item.add_marker(pytest.mark.skip(reason=browser_reason))
+
+
+def _host_leftovers() -> list[str]:
+    """Name what a Lab, a Cross-connect or a privileged test holds on the host now."""
+    found = [f"Lab directory {os.path.join(LABS_DIR, key)}" for key in sorted(_lab_dirs())]
+    try:
+        found += [f"namespace {name} (ip netns)" for name in sorted(os.listdir(NETNS_DIR))]
+    except FileNotFoundError:
+        pass
+    try:
+        links = sorted(os.listdir("/sys/class/net"))
+    except FileNotFoundError:
+        links = []
+    found += [f"link {name}" for name in links
+              if name.startswith((CROSS_CONNECT_PREFIX, UPLINK_PREFIX))]
+    return found
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Stop an integration run at once when the host already holds a Lab's leftovers.
+
+    A run killed part-way leaves namespaces, links and Lab directories behind,
+    and the next run then fails dozens of tests far from that cause. A Lab
+    still running is refused the same way, since the tests would sweep it.
+    """
+    if not any(item.get_closest_marker("integration") for item in session.items):
+        return
+    leftovers = _host_leftovers()
+    if leftovers:
+        listing = "\n".join(f"  {entry}" for entry in leftovers)
+        pytest.exit(
+            "the host already holds these, from a running Lab or a killed test run:\n"
+            f"{listing}\n"
+            "Stop the Lab, or remove them (python -m mniplab cleanup, but never in a "
+            "container that runs serve, which it would kill), then run again.",
+            returncode=pytest.ExitCode.USAGE_ERROR,
+        )
 
 
 # A Lab a test starts and never stops keeps its directory under LABS_DIR, and a

@@ -10,6 +10,8 @@ import unittest
 from typing import Any, Dict
 from unittest.mock import patch
 
+import pytest
+
 from mniplab.dhcp.leases import LeaseQueryService
 from mniplab.dhcp.relay_activity import RelayActivityQueryService
 from mniplab.exabgp import make_v4_peer_routes, make_v6_peer_routes
@@ -114,6 +116,7 @@ class AuthoredLabExecutionTests(LabCase):
         self.assertIn("default via 192.0.2.2 dev h1-eth0", h1.cmd("ip route show default"))
         self.assertIn("default via 2001:db8::2 dev h1-eth0", h1.cmd("ip -6 route show default"))
 
+    @pytest.mark.requires_ovs
     def test_vlan_access_trunk_and_router_subinterfaces_route_and_isolate_hosts(self) -> None:
         nodes = [
             {"id": "h10", "name": "h1", "type": "host", "ipv4_gateway": "192.168.10.1",
@@ -570,6 +573,7 @@ class AuthoredDHCPLabTests(LabCase):
         hr.cmd("timeout 6 dhcpcd -1 -B -t 4 -6 hr-eth0")
         self.assertNotIn("2001:db8:70:", hr.cmd("ip -6 addr show dev hr-eth0 scope global"))
 
+    @pytest.mark.requires_ovs
     def test_two_services_on_one_subnet_race_and_the_client_takes_one_lease(self) -> None:
         def server(name, start, end):
             return {"id": name, "name": name, "type": "host", "ipv4_gateway": "",
