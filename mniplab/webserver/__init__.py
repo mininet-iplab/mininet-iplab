@@ -13,10 +13,11 @@ from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, Request, 
 from fastapi.responses import JSONResponse
 from starlette import status as http_status
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 from mininet.log import info, error
 
 from .config import settings
@@ -33,6 +34,7 @@ from .websocket import (
 from .logins import LOGINS_FILE, LoginStore
 from .server_settings import SETTINGS_FILE, SettingsStore
 from .session import registry
+from .static_assets import STATIC_DIR, VERSIONED_PREFIX, VersionedStaticFiles
 from mniplab import __version__
 from mniplab.cleanup import MNIPLAB_LOG_FILE as _WEB_LOG_FILE
 from mniplab.errors import (
@@ -142,6 +144,16 @@ def create_app() -> FastAPI:
         version="0.0.1"
     )
     
+    # Added first, so it runs inside the middleware below: BaseHTTPMiddleware
+    # re-sends every body as a stream, whose size the minimum cannot see.
+    # Level 1 because the server compresses on its one process: a higher
+    # level costs a cold load more time than its smaller body saves.
+    app.add_middleware(
+        GZipMiddleware, minimum_size=1000, compresslevel=1,
+        # pcap and Lab Example Draft file downloads
+        exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/octet-stream"),
+    )
+
     # Security headers middleware
     class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
@@ -160,9 +172,8 @@ def create_app() -> FastAPI:
                 "base-uri 'self'; "
                 "form-action 'self';"
             )
-            # Only main.js is versioned; the modules it imports are not, so
-            # without this a browser may reuse a stale one next to a fresh
-            # index.html. no-cache still caches, but revalidates by ETag.
+            # A plain address names no version, so without this a browser may
+            # reuse a stale file. no-cache still caches, but revalidates by ETag.
             if request.url.path.startswith("/static/"):
                 response.headers["Cache-Control"] = "no-cache"
             return response
@@ -349,9 +360,11 @@ def create_app() -> FastAPI:
         await handle_prompt_websocket(websocket, key)
     
     # Serve static files
-    static_dir = Path(__file__).parent / "static"
+    static_dir = STATIC_DIR
+    static_files = VersionedStaticFiles(static_dir)
     if static_dir.exists():
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+        app.mount(VERSIONED_PREFIX + "/{version}", static_files, name="static-versioned")
     
     # Root and terminal HTML pages
     @app.get("/", response_class=HTMLResponse)
@@ -359,7 +372,7 @@ def create_app() -> FastAPI:
         """Serve topology visualization page."""
         index_file = static_dir / "index.html"
         if index_file.exists():
-            return FileResponse(index_file)
+            return static_files.page("index.html")
         return HTMLResponse("<h1>Mininet-IPLab</h1><p>Web UI starting...</p>")
     
     @app.get("/terminal", response_class=HTMLResponse)
@@ -367,7 +380,7 @@ def create_app() -> FastAPI:
         """Serve terminal page."""
         terminal_file = static_dir / "terminal.html"
         if terminal_file.exists():
-            return FileResponse(terminal_file)
+            return static_files.page("terminal.html")
         return HTMLResponse("<h1>Terminal</h1><p>Loading...</p>")
 
     @app.get("/guide", response_class=HTMLResponse)
@@ -375,7 +388,7 @@ def create_app() -> FastAPI:
         """Serve the lab guide viewer page."""
         guide_file = static_dir / "guide.html"
         if guide_file.exists():
-            return FileResponse(guide_file)
+            return static_files.page("guide.html")
         return HTMLResponse("<h1>Guide</h1><p>Loading...</p>")
 
     @app.get("/authoring", response_class=HTMLResponse)
@@ -398,12 +411,12 @@ def create_app() -> FastAPI:
                 raise
             # Keep the authoring URL and its query while the existing login
             # shell signs in. APIs still require an authenticated Instructor.
-            return FileResponse(static_dir / "index.html")
+            return static_files.page("index.html")
         if user["role"] != "instructor":
             raise HTTPException(status_code=403, detail="Instructor role required")
         authoring_file = static_dir / "authoring.html"
         if authoring_file.exists():
-            return FileResponse(authoring_file)
+            return static_files.page("authoring.html")
         return HTMLResponse("<h1>Lab authoring is unavailable</h1>", status_code=503)
 
     @app.get("/labs/{key}", response_class=HTMLResponse)
@@ -417,7 +430,7 @@ def create_app() -> FastAPI:
         """
         index_file = static_dir / "index.html"
         if index_file.exists():
-            return FileResponse(index_file)
+            return static_files.page("index.html")
         return HTMLResponse("<h1>Mininet-IPLab</h1><p>Web UI starting...</p>")
 
     return app

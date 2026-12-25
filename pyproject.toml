@@ -45,6 +45,8 @@ dependencies = [
 [project.optional-dependencies]
 web = [
     "fastapi>=0.104.0",
+    "starlette>=1.5.0",       # first release whose gzip middleware can leave a
+                               # content type uncompressed
     "uvicorn[standard]>=0.24.0",
     "websockets>=12.0",
     "pydantic>=2.5.0",

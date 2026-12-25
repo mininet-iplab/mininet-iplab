@@ -49,7 +49,9 @@ python-multipart==0.0.32
 pyyaml==6.0.3
     # via uvicorn
 starlette==1.6.0
-    # via fastapi
+    # via
+    #   fastapi
+    #   mniplab (pyproject.toml)
 typing-extensions==4.16.0
     # via
     #   anyio
