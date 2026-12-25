@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from mniplab.tests.authoring_editors import RESOLVER, AuthoringPageCase
-from mniplab.tests.browser import Page, expect, screenshots
+from mniplab.tests.browser import MIN_TARGET_PX, Page, expect, screenshots
 from mniplab.webserver import authoring
 
 pytestmark = [pytest.mark.browser, pytest.mark.browser_authoring]
@@ -100,7 +100,7 @@ class InfoTipTests(AuthoringPageCase):
             expect(help_text).to_be_hidden()
             box = tip.bounding_box()
             assert box is not None
-            self.assertGreaterEqual(min(box["width"], box["height"]), 24)
+            self.assertGreaterEqual(min(box["width"], box["height"]), MIN_TARGET_PX)
             tip.focus()
             page.keyboard.press("Enter")
             expect(tip).to_have_attribute("aria-expanded", "true")
@@ -339,7 +339,7 @@ class RelayServerPickerTests(AuthoringPageCase):
             opener = page.get_by_role("button", name="Pick a Node Interface for DHCP server 1 Address")
             box = opener.bounding_box()
             assert box is not None
-            self.assertGreaterEqual(min(box["width"], box["height"]), 24)
+            self.assertGreaterEqual(min(box["width"], box["height"]), MIN_TARGET_PX)
             server.focus()
             page.keyboard.press("ArrowDown")
             expect(server).to_have_attribute("aria-expanded", "true")

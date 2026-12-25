@@ -1410,9 +1410,13 @@ function keepExternalStatesFresh() {
 async function refreshExternalStates() {
     if (!appState.externalEntries?.length) return;
     try {
+        const key = appState.labKey;
+        const asked = appState.topologyPush;
         const res = await getTopology();
         if (!res.ok) return;
         const data = await res.json();
+        // The Lab's feed has drawn newer states, or the page shows another Lab.
+        if (appState.topologyPush !== asked || appState.labKey !== key) return;
         if (!data.error && data.external_interfaces && appState.externalEntries?.length) {
             renderExternalInterfaces(data.external_interfaces);
         }

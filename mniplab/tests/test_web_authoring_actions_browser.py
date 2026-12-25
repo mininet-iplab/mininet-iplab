@@ -14,7 +14,7 @@ from mniplab.labprocess import LabStartError
 from mniplab.tests.authoring_editors import (
     AuthoringPageCase, add_dhcp_pool, draft_menu, open_details, open_from_explorer, upload_script,
 )
-from mniplab.tests.browser import Locator, Page, Route, expect, screenshots
+from mniplab.tests.browser import HeldReply, Locator, Page, Route, expect, screenshots
 from mniplab.tests.test_web_multi_lab import FakeLabChild, FakeLauncher
 from mniplab.webserver import registry
 
@@ -28,11 +28,13 @@ class HeldLauncher(FakeLauncher):
     """Hold each Lab's startup until the test releases it.
 
     Attributes:
+        started: Set once the server has begun a startup.
         release: Set to let a held startup finish.
     """
 
     def __init__(self) -> None:
         super().__init__()
+        self.started = threading.Event()
         self.release = threading.Event()
 
     async def __call__(
@@ -43,6 +45,7 @@ class HeldLauncher(FakeLauncher):
         timeout: Optional[float] = None,
         cwd: Optional[str] = None,
     ) -> FakeLabChild:
+        self.started.set()
         await asyncio.get_running_loop().run_in_executor(None, self.release.wait)
         return await super().__call__(example_id, lab_file, config_copy, timeout, cwd)
 
@@ -630,6 +633,33 @@ class AuthoringActionsBrowserTests(AuthoringPageCase):
             self.assertTrue(self._stored(page)["preview_valid"])
             expect(page.get_by_role("button", name="Stop Preview")).to_be_focused()
 
+    def test_a_refusal_from_before_signing_in_again_does_not_ask_twice(self) -> None:
+        """Several requests can be refused for one lost Session, and one may land late."""
+        from mniplab.webserver.auth import active_sessions, create_session
+
+        with self.signed_in_page() as page:
+            token = create_session("instructor1", "instructor")
+            page.context.add_cookies([
+                {"name": "session", "value": token, "url": self.base_url},
+            ])
+            page.goto(self.base_url + "/authoring")
+            expect(page.locator("#authoring-status")).to_have_text(re.compile("ready|begin|^$"))
+            page.get_by_role("button", name="New draft", exact=True).click()
+            expect(page.locator("#draft-form")).to_be_visible()
+            active_sessions.pop(token)
+            late = HeldReply(page, "**/api/examples")
+            page.locator("#labs-explorer-toggle").click()
+            late.wait()
+            dialog = page.get_by_role("dialog", name="Sign in again")
+            expect(dialog).to_be_visible()
+
+            dialog.get_by_label("Password").fill("lab12345")
+            page.keyboard.press("Enter")
+            expect(dialog).to_be_hidden()
+            late.release()
+
+            expect(dialog).to_be_hidden(timeout=1000)
+
     def test_signing_in_during_preview_startup_keeps_saves_paused(self) -> None:
         """Authentication releases its own hold while Preview keeps its hold."""
         from mniplab.webserver.auth import active_sessions, create_session
@@ -651,6 +681,8 @@ class AuthoringActionsBrowserTests(AuthoringPageCase):
             revision = self._stored(page)["revision"]
             page.get_by_role("button", name="Preview", exact=True).click()
             expect(self._status_line(page)).to_contain_text("Preview: starting…")
+            # The server must have the Preview before the login is lost, or it refuses it.
+            self.assertTrue(held.started.wait(10))
             page.get_by_label("Catalog name").fill("Held edit during sign-in")
             active_sessions.pop(token)
             page.locator("#labs-explorer-toggle").click()

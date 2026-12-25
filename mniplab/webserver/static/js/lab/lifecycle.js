@@ -255,6 +255,10 @@ export async function loadTopologyFromData(data) {
         return;
     }
 
+    // What the Lab's feed last told this page: a request sent before it is out of date.
+    const push = { key: appState.labKey, data };
+    appState.topologyPush = push;
+
     // Ensure topology canvas exists if this update arrived due to
     // another session starting a lab.
     if (!appState.svg) {
@@ -267,6 +271,8 @@ export async function loadTopologyFromData(data) {
     // force simulation — otherwise the update could race ahead and flicker.
     if (!appState.simulation && appState.authoredLayout === null) {
         appState.authoredLayout = await fetchAuthoredLayout(getCurrentLabName());
+        // A newer update is drawn instead, or the page has moved to another Lab.
+        if (appState.topologyPush !== push || appState.labKey !== push.key) return;
     }
 
     appState.currentTopology = data;
@@ -483,6 +489,8 @@ export async function loadTopology() {
     if (!appState.isAuthenticated) return;
 
     try {
+        const key = appState.labKey;
+        const asked = appState.topologyPush;
         const response = await getTopology();
 
         if (response.status === 401) {
@@ -491,6 +499,8 @@ export async function loadTopology() {
         }
 
         const data = await response.json();
+        // The page has moved to another Lab, or its Lab has stopped.
+        if (appState.labKey !== key) return;
 
         if (data.error) {
             console.error('Topology error:', data.error);
@@ -501,10 +511,14 @@ export async function loadTopology() {
         // load/switch and hand it to renderTopology, which applies it statically
         // so a returning viewer always sees the intended arrangement and no
         // stale client copy can shadow a shipped update.
-        appState.authoredLayout = await fetchAuthoredLayout(getCurrentLabName());
+        const layout = await fetchAuthoredLayout(getCurrentLabName());
+        if (appState.labKey !== key) return;
+        appState.authoredLayout = layout;
 
         loadGroups();
-        renderTopology(data);
+        // An update of this Lab that came after the request is newer than its reply.
+        const push = appState.topologyPush;
+        renderTopology(push !== asked && push.key === key ? push.data : data);
         updateGroups();
     } catch (error) {
         console.error('Failed to load topology:', error);

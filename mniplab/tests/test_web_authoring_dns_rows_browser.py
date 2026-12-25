@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from mniplab.tests.authoring_editors import AuthoringPageCase, catalog_row
-from mniplab.tests.browser import expect, screenshots
+from mniplab.tests.browser import MIN_TARGET_PX, expect, screenshots
 
 pytestmark = [pytest.mark.browser, pytest.mark.browser_authoring]
 
@@ -172,7 +172,7 @@ class DnsZoneRowsTests(AuthoringPageCase):
             signing = page.get_by_role("checkbox", name="Zone 1 DNSSEC", exact=True)
             box = signing.bounding_box()
             assert box is not None
-            self.assertGreaterEqual(min(box["width"], box["height"]), 24)
+            self.assertGreaterEqual(min(box["width"], box["height"]), MIN_TARGET_PX)
             screenshots(
                 page,
                 "redesign-07",

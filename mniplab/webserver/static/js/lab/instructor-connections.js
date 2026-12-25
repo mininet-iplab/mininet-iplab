@@ -229,6 +229,8 @@ async function performAction(operation, success) {
     try {
         const response = await operation();
         connectionStatus(response.ok ? success : 'Could not complete the action. Refresh and try again.');
+        // A poll already on its way was asked before the action: let it land, then read again.
+        await pending;
         await refreshInstructorConnections();
     } catch (_) {
         connectionStatus('Could not complete the action. Check your connection and try again.');

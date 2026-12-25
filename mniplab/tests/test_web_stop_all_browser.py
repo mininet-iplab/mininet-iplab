@@ -47,6 +47,8 @@ class StopAllLabsTests(MultiLabBrowserCase):
         expect(page.locator("#confirm-modal")).to_be_hidden()
         self.assertTrue(page.request.get(self.base_url + "/api/labs/" + first).ok)
         button.click()
+        # The closed dialog still holds the first message; open, it has the set to stop.
+        expect(page.locator("#confirm-modal")).to_be_visible()
         expect(message).to_contain_text("2 running Labs")
         newer = self.start_lab(page, "learner2")
         page.locator("#confirm-ok").click()

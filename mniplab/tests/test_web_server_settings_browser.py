@@ -465,7 +465,8 @@ class ServerSettingsBrowserTests(LiveServerCase):
 
             field.fill("")
             network.get_by_role("button", name="Save", exact=True).click()
-            expect(network.get_by_role("status")).to_have_text(re.compile("^Saved"))
+            # The whole line: the first save's "Saved" is still there until this one is answered.
+            expect(network.get_by_role("status")).to_have_text("Saved. This server's Uplink address is unset.")
             with open(self.store_path, encoding="utf-8") as f:
                 self.assertEqual(json.load(f), {})
 

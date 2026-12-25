@@ -86,6 +86,8 @@ class ClassroomJourney(ClassroomFixture):
                 exact=True,
             ),
         )
+        # The draft opened before stays on show, and takes the typing, until the new one arrives.
+        expect(instructor.get_by_label("Catalog name")).to_have_value("Static Routing Lab")
         activate(instructor, instructor.get_by_role("button", name="Details", exact=True))
         enter_text(
             instructor, instructor.get_by_label("Catalog name"), "Classroom routing"
@@ -205,6 +207,8 @@ class ClassroomJourney(ClassroomFixture):
                 exact=True,
             ),
         )
+        # A revision has the lesson's name too: only the explorer folding says it is open.
+        expect(instructor.get_by_role("button", name="Labs", exact=True)).to_have_attribute("aria-expanded", "false")
         activate(instructor, instructor.get_by_role("button", name="Details", exact=True))
         activate(instructor, instructor.get_by_role("tab", name="Guide", exact=True))
         enter_text(

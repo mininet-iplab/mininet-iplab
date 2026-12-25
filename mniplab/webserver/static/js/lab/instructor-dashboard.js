@@ -128,12 +128,19 @@ function bindHandlers() {
     handlersBound = true;
 }
 
+// The newest request for the dashboard; the reply to an older one is dropped.
+let refreshId = 0;
+
 export async function refreshInstructorDashboard() {
     if (appState.currentUserRole !== 'instructor' || appState.labMode !== 'multi') return;
+    const requestId = ++refreshId;
     try {
         const res = await getDashboard();
         if (!res.ok) return;
-        lastDashboard = await res.json();
+        const read = await res.json();
+        // A slow poll must not redraw what an action has changed since.
+        if (requestId !== refreshId) return;
+        lastDashboard = read;
         renderDashboard(lastDashboard);
         syncConfigReset(lastDashboard.groups);
         updateLabTabs(lastDashboard);

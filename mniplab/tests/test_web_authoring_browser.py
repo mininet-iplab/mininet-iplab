@@ -231,6 +231,8 @@ class AuthoringBrowserTests(AuthoringPageCase):
                 "() => document.querySelector('#catalog-name')?.value === 'Static Routing Lab'"
             )
             instructor.locator("#preview-draft").click()
+            # Publish offers nothing while a Preview is starting.
+            expect(instructor.locator("#status-preview-state")).to_have_text("running")
             self._publish(instructor)
             example_id = instructor.evaluate("""async () => {
                 const id = document.querySelector('#draft-id').value;
@@ -467,7 +469,7 @@ class AuthoringBrowserTests(AuthoringPageCase):
             page.wait_for_function(
                 "() => document.querySelector('#preview-lab-link')?.hidden === false"
             )
-            self.assertIn("Startup succeeded", page.locator("#status-message").inner_text())
+            expect(page.locator("#status-message")).to_contain_text("Startup succeeded")
 
             publish = page.locator("#publish-draft")
             publish.focus()

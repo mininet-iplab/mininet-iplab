@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from mniplab.constants import LABS_DIR
-from mniplab.tests.browser import BrowserContext, LiveServerCase, Page, box_of, choose_account_item
+from mniplab.tests.browser import MIN_TARGET_PX, BrowserContext, LiveServerCase, Page, box_of, choose_account_item
 from mniplab.tests.fakes import FAKE_LAB_KEY, FakeCaptureSpawner, wait_until
 from mniplab.tests.test_web_capture import switch_lab, two_node_lab
 from mniplab.webserver import registry
@@ -718,8 +718,7 @@ class CapturePaneTests(LiveServerCase):
             count = page.inner_text(f"{HEADER} .packet-analysis-count")
 
         self.assertEqual([b[0] for b in buttons], ["About this Capture", "Download pcap", "Stop capture"])
-        # WCAG 2.2 target size (minimum): 24 by 24 CSS pixels.
-        self.assertTrue(all(size >= 24 for _, size in buttons), buttons)
+        self.assertTrue(all(size >= MIN_TARGET_PX for _, size in buttons), buttons)
         self.assertEqual(count, "0 packets")
 
     def tab_row_geometry(self, page: Any) -> dict:

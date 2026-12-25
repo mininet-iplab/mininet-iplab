@@ -10,8 +10,9 @@
  * @param {string} options.name The current name.
  * @param {(name: string) => Promise<void>} options.rename Save a changed,
  *     non-empty name.
+ * @param {() => void} [options.ended] Called once the field is gone, renamed or not.
  */
-export function renameInPlace(anchor, { name, rename }) {
+export function renameInPlace(anchor, { name, rename, ended }) {
     const field = document.createElement('input');
     field.type = 'text';
     field.maxLength = 120;
@@ -31,6 +32,7 @@ export function renameInPlace(anchor, { name, rename }) {
         field.remove();
         anchor.hidden = false;
         anchor.focus();
+        ended?.();
         if (keep && next && next !== name) await rename(next);
     }
 

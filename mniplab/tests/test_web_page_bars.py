@@ -9,6 +9,7 @@ live: the Lab name in the breadcrumb, Group and Ungroup in the View menu.
 """
 
 import os
+import re
 from typing import Any
 
 import pytest
@@ -58,6 +59,8 @@ class PageBarTests(LiveServerCase):
             self.running_page(page)
             header = box_of(page.locator("#app > header"))
             self.assertAlmostEqual(header["height"], 48, delta=0.5)
+            # Lab Authoring shows once the page knows the login is an Instructor's.
+            expect(page.get_by_role("link", name="Lab Authoring", exact=True)).to_be_visible()
             controls = page.evaluate(
                 HEIGHTS, "#app > header button, #app > header a"
             )
@@ -235,9 +238,9 @@ class PageBarTests(LiveServerCase):
         with self.signed_in_page() as page:
             self.running_page(page)
             footer = page.locator(".workspace-status-line")
-            self.assertRegex(
-                " ".join(footer.inner_text().split()),
-                r"^Connected \| Nodes: 2 \| Learner Sessions: 0 \| Active Terminals: 0",
+            expect(footer).to_have_text(
+                re.compile(r"^\s*Connected\s*\|\s*Nodes: 2\s*\|\s*Learner Sessions: 0\s*\|\s*Active Terminals: 0"),
+                use_inner_text=True,
             )
             # No pill: no border or fill around it.
             look = page.locator("#ws-status").evaluate(

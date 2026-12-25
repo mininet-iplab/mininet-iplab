@@ -22,7 +22,7 @@ with imprecise pointing:
 
 import pytest
 
-from mniplab.tests.browser import LiveServerCase
+from mniplab.tests.browser import MIN_TARGET_PX, LiveServerCase
 
 pytestmark = pytest.mark.browser_workspace
 
@@ -230,8 +230,8 @@ class TerminalTabParityTests(LiveServerCase):
             self._open_terminals(page, ["r1"])
             box = page.get_by_role("button", name="Close r1 terminal").bounding_box()
             self.assertIsNotNone(box)
-            self.assertGreaterEqual(box["width"], 24)
-            self.assertGreaterEqual(box["height"], 24)
+            self.assertGreaterEqual(box["width"], MIN_TARGET_PX)
+            self.assertGreaterEqual(box["height"], MIN_TARGET_PX)
 
     def test_lab_prompt_button_opens_prompt_tab(self):
         """Clicking the Lab Prompt button opens a tab with the Lab Prompt."""

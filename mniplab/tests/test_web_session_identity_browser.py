@@ -37,3 +37,23 @@ class SessionIdentityBrowserTests(MultiLabBrowserCase):
         )
         expect(dialog.locator("#session-code")).to_have_text(code)
         self.assertEqual(dialog.locator("router").count(), 0)
+
+    def test_details_that_arrive_late_leave_a_nickname_being_typed_alone(self) -> None:
+        """Opening the dialog rereads the Session; its body may land after the first key."""
+        page = self.signed_in_as("learner1", "learner")
+        page.evaluate("""() => {
+            const read = Response.prototype.json;
+            Response.prototype.json = function () {
+                if (!this.url.endsWith('/api/me')) return read.call(this);
+                window.bodyAsked = true;
+                return new Promise(done => { window.landBody = done; }).then(() => read.call(this));
+            };
+        }""")
+        choose_account_item(page, "Your Session", exact=False)
+        nickname = page.get_by_label("Session nickname", exact=True)
+        page.wait_for_function("() => window.bodyAsked")
+
+        nickname.fill("Sari")
+        page.evaluate("async () => { window.landBody(); await new Promise(done => setTimeout(done, 100)); }")
+
+        expect(nickname).to_have_value("Sari", timeout=1000)

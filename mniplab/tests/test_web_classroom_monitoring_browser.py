@@ -1,11 +1,12 @@
 """Classroom monitoring stays compact and identifies targeted connections."""
 
+import re
 import time
 from unittest.mock import patch
 
 import pytest
 
-from mniplab.tests.browser import LiveServerCase, expect, choose_account_item
+from mniplab.tests.browser import HeldReply, LiveServerCase, expect, choose_account_item
 from mniplab.tests.authoring_editors import audit
 from mniplab.tests.fakes import FakeLab, FakeNode
 from mniplab.tests.test_web_multi_lab_browser import MultiLabBrowserCase
@@ -40,6 +41,50 @@ class ClassroomMonitoringTests(MultiLabBrowserCase):
         )
         expect(group).to_be_focused()
         audit(self, page, "instructor-groups", check_focus=True)
+
+    def test_a_slow_poll_does_not_undo_a_newer_overview(self) -> None:
+        """The older of two dashboard replies is dropped when it lands last."""
+        page = self.signed_in_as("instructor1", "instructor")
+        count = page.locator("#classroom-session-count")
+        expect(count).to_have_text("0")
+        refresh = """() => {
+            import('/static/js/lab/instructor-dashboard.js').then(m => m.refreshInstructorDashboard());
+        }"""
+        poll = HeldReply(page, "**/api/admin/dashboard")
+        page.evaluate(refresh)
+        poll.wait()
+
+        auth.create_session("group1", "learner")
+        page.evaluate(refresh)
+        expect(count).to_have_text("1")
+        poll.release()
+
+        expect(count).to_have_text("1", timeout=1000)
+
+    def test_signing_a_session_out_during_a_poll_removes_it(self) -> None:
+        """The list is read again after the action, not taken from the poll already on its way."""
+        page = self.signed_in_as("instructor1", "instructor")
+        auth.create_session("group1", "learner")
+        page.evaluate("""async () => {
+            await (await import('/static/js/lab/instructor-dashboard.js')).refreshInstructorDashboard();
+        }""")
+        page.get_by_role("button", name="Inspect Group group1", exact=True).click()
+        details = page.locator("#overview-connection-details")
+        details.locator("summary").click()
+        sign_out = details.get_by_role("button", name=re.compile("^Sign out"))
+        expect(sign_out).to_have_count(1)
+        poll = HeldReply(page, "**/api/admin/sessions")
+        page.evaluate("""() => {
+            import('/static/js/lab/instructor-connections.js').then(m => m.refreshInstructorConnections());
+        }""")
+        poll.wait()
+
+        sign_out.click()
+        with page.expect_response("**/api/admin/sessions/logout"):
+            page.locator("#confirm-ok").click()
+        poll.release()
+
+        expect(sign_out).to_have_count(0, timeout=2000)
 
     def test_group_search_keeps_normal_text_caret_keyboard_behavior(self) -> None:
         """The tab-strip arrow handler does not intercept search-field keys."""

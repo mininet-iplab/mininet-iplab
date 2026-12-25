@@ -38,8 +38,9 @@ async function openSessionIdentity() {
     try {
         const response = await getMe();
         if (!response.ok) return;
+        const read = await response.json();
         if (document.getElementById('session-nickname').value !== initialNickname || modal.style.display !== 'flex') return;
-        applySessionIdentity(await response.json());
+        applySessionIdentity(read);
         renderIdentity();
     } catch (_) {
         document.getElementById('session-identity-status').textContent = 'Showing your last-known Session details. Check your connection.';

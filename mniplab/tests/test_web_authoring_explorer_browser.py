@@ -14,7 +14,7 @@ from mniplab.tests.authoring_editors import (
     open_details,
     open_from_explorer,
 )
-from mniplab.tests.browser import Locator, Page, expect, screenshots
+from mniplab.tests.browser import HeldReply, Locator, Page, expect, screenshots
 from mniplab.tests.authoring_fixtures import PackageRecordingLauncher
 from mniplab.webserver import registry
 
@@ -67,6 +67,135 @@ class LabsExplorerBrowserTests(AuthoringPageCase):
         page.locator("#palette-transit").focus()
         page.keyboard.press("Enter")
         expect(page.locator("#status-draft-state")).to_contain_text("Can't save yet")
+
+    @staticmethod
+    def _answer_dialogs(page: Page, accept: bool) -> list[str]:
+        """Accept or dismiss every browser dialog; their messages land in the list returned."""
+        asked: list[str] = []
+        page.on("dialog", lambda dialog: asked.append(dialog.message))
+        page.on("dialog", lambda dialog: dialog.accept() if accept else dialog.dismiss())
+        return asked
+
+    def test_a_draft_started_while_the_page_loads_stays_open(self) -> None:
+        """The page opens the newest draft on arrival, but not over one already started."""
+        with self.signed_in_page() as page:
+            self._load(page)
+            self._seed_drafts(page, "Older lesson")
+            examples = HeldReply(page, "**/api/examples")
+            page.reload()
+            examples.wait()
+
+            page.get_by_role("button", name="New draft", exact=True).click()
+            page.get_by_role("button", name="Add Host", exact=True).click()
+            started = page.locator("#draft-id").input_value()
+            node = page.locator("#draft-canvas .node")
+            expect(node).to_have_count(1)
+            examples.release()
+
+            expect(page.locator("#catalog-area option")).not_to_have_count(1)
+            expect(node).to_have_count(1, timeout=1000)
+            expect(page.locator("#draft-id")).to_have_value(started)
+
+    def test_an_edit_made_while_another_draft_loads_is_saved(self) -> None:
+        """The open draft can still be typed in until the next one has arrived."""
+        with self.signed_in_page() as page:
+            self._load(page)
+            self._seed_drafts(page, "Older lesson", "Newer lesson")
+            open_details(page)
+            explorer = labs_explorer(page)
+            older = HeldReply(page, re.compile(r"/api/authoring/drafts/[^/?]+$"))
+            explorer.get_by_role("button", name="Open Older lesson", exact=True).click()
+            older.wait()
+
+            page.get_by_label("Catalog name").fill("Newer lesson, renamed")
+            older.release()
+
+            expect(page.get_by_label("Catalog name")).to_have_value("Older lesson")
+            self.assertEqual(self._saved_names(page), ["Newer lesson, renamed", "Older lesson"])
+
+    def test_the_draft_chosen_last_stays_open_when_an_older_choice_arrives(self) -> None:
+        """Two drafts asked for in turn can arrive in the other order."""
+        with self.signed_in_page() as page:
+            self._load(page)
+            self._seed_drafts(page, "Alpha", "Beta", "Gamma")
+            open_details(page)
+            explorer = labs_explorer(page)
+            alpha = HeldReply(page, re.compile(r"/api/authoring/drafts/[^/?]+$"))
+            explorer.get_by_role("button", name="Open Alpha", exact=True).click()
+            alpha.wait()
+
+            explorer.get_by_role("button", name="Open Beta", exact=True).click()
+            expect(page.get_by_label("Catalog name")).to_have_value("Beta")
+            alpha.release()
+
+            expect(page.get_by_label("Catalog name")).to_have_value("Beta", timeout=1000)
+
+    def test_an_unsaveable_edit_made_while_another_draft_loads_is_dropped_only_on_a_yes(self) -> None:
+        """The explorer asked before the request; an edit made since is asked about when the draft arrives."""
+        for accept, shown in ((False, "Beta"), (True, "Alpha")):
+            with self.subTest(accept=accept), self.signed_in_page() as page:
+                self._load(page)
+                self._seed_drafts(page, "Alpha", "Beta")
+                asked = self._answer_dialogs(page, accept)
+                alpha = HeldReply(page, re.compile(r"/api/authoring/drafts/[^/?]+$"))
+                labs_explorer(page).get_by_role("button", name="Open Alpha", exact=True).first.click()
+                alpha.wait()
+                self._place_unsaveable_node(page)
+                alpha.release()
+
+                expect(page.locator("#catalog-name")).to_have_value(shown)
+                self.assertEqual(len(asked), 1)
+
+    def test_an_area_chosen_while_the_page_loads_is_kept(self) -> None:
+        """The Areas arrive before the drafts list, and one can be chosen between the two."""
+        with self.signed_in_page() as page:
+            self._load(page)
+            drafts = HeldReply(page, "**/api/authoring/drafts")
+            page.reload()
+            drafts.wait()
+            page.get_by_role("button", name="New draft", exact=True).click()
+            open_details(page)
+            area = page.locator("#catalog-area")
+            area.select_option(index=1)
+            chosen = area.input_value()
+
+            drafts.release()
+
+            expect(page.locator("#status-draft-state")).to_contain_text("Saved")
+            expect(area).to_have_value(chosen)
+
+    def test_a_list_that_arrives_late_waits_for_an_open_menu_or_rename(self) -> None:
+        """New drafts of others are shown once the row in use is let go."""
+        with self.signed_in_page() as page:
+            self._load(page)
+            self._seed_drafts(page, "Alpha")
+            # Unfolding rereads the list: let that finish, so the next read is the held one.
+            with page.expect_event("requestfinished", lambda request: request.url.endswith("/api/authoring/drafts")):
+                explorer = labs_explorer(page)
+            rows = explorer.get_by_role("list", name="Drafts").get_by_role("listitem")
+            expect(rows).to_have_count(1)
+            created = page.request.post(self.base_url + "/api/authoring/drafts", data={})
+            self.assertTrue(created.ok)
+            late = HeldReply(page, "**/api/authoring/drafts")
+            toggle = page.get_by_role("button", name="Labs", exact=True)
+            toggle.click()
+            toggle.click()
+            late.wait()
+
+            rename = draft_menu(page, "Alpha").get_by_role("button", name="Rename Alpha")
+            expect(rename).to_be_visible()
+            late.release()
+            expect(rename).to_be_visible(timeout=1000)
+            rename.click()
+            field = page.get_by_role("textbox", name="Lab draft name")
+            field.fill("Alp")
+            page.wait_for_timeout(300)  # room for the list read again when the menu closed
+            expect(field).to_be_focused(timeout=1000)
+            expect(rows).to_have_count(1)
+
+            page.keyboard.press("Escape")
+            expect(rows).to_have_count(2)
+            self.assertIn("Alpha", self._saved_names(page))
 
     def test_explorer_folds_when_a_draft_opens_and_opens_when_none_is(self) -> None:
         """No draft: the explorer and an empty canvas card; a draft folds it to a rail."""
@@ -350,6 +479,8 @@ class LabsExplorerBrowserTests(AuthoringPageCase):
             explorer = labs_explorer(page)
             drafts = explorer.get_by_role("region", name="Drafts")
             catalog = explorer.get_by_role("region", name="Lab Catalog")
+            expect(drafts.get_by_role("listitem")).to_have_count(14)
+            expect(catalog.get_by_role("listitem")).not_to_have_count(0)
             share = rect_of(drafts)["height"] / (rect_of(drafts)["height"] + rect_of(catalog)["height"])
             self.assertAlmostEqual(share, .3, delta=.03)
             new_draft = drafts.get_by_role("button", name="New draft")

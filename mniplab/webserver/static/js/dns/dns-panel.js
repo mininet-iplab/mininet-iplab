@@ -57,6 +57,8 @@ let editingRecord = null;
 // toggle can re-render without a round trip.
 let allRecords = [];
 let dnssecRefreshId = 0;
+let statsRefreshId = 0;
+let zoneStatusRefreshId = 0;
 
 export const SIGNATURE_RECORD_TYPES = ['RRSIG', 'NSEC', 'NSEC3', 'NSEC3PARAM'];
 
@@ -196,6 +198,8 @@ export function openDnsPanel(nodeName) {
     recordsRefreshId += 1;
     transfersRefreshId += 1;
     dnssecRefreshId += 1;
+    statsRefreshId += 1;
+    zoneStatusRefreshId += 1;
     if (title) title.textContent = `${nodeName} — DNS Service`;
     resetRecordForm();
     clearRecords();
@@ -238,6 +242,8 @@ export function closeDnsPanel() {
     recordsRefreshId += 1;
     transfersRefreshId += 1;
     dnssecRefreshId += 1;
+    statsRefreshId += 1;
+    zoneStatusRefreshId += 1;
     editingRecord = null;
     allRecords = [];
     clearSecondaryUI();
@@ -348,7 +354,7 @@ async function refreshRecords() {
     try {
         response = await getDnsRecords(node, zone);
     } catch (error) {
-        if (node === currentNode) {
+        if (node === currentNode && requestId === recordsRefreshId) {
             setRecordsStatus(`Can't reach the server: ${error.message || error}`, true);
         }
         return;
@@ -757,22 +763,26 @@ async function refreshStats(force = false) {
     const autoRefresh = document.getElementById('dns-stats-autorefresh');
     if (!force && autoRefresh && !autoRefresh.checked) return;
 
+    const requestId = ++statsRefreshId;
+
     let response;
     try {
         response = await getDnsStats(node);
     } catch (error) {
-        if (node === currentNode) {
+        if (node === currentNode && requestId === statsRefreshId) {
             setStatsStatus(`Can't reach the server: ${error.message || error}`, true);
         }
         return;
     }
 
-    if (node !== currentNode) return;
+    if (node !== currentNode || requestId !== statsRefreshId) return;
 
     let data = null;
     try {
         data = await response.json();
     } catch (_) { /* fall through with data === null */ }
+
+    if (node !== currentNode || requestId !== statsRefreshId) return;
 
     if (!response.ok) {
         setStatsStatus(
@@ -863,23 +873,26 @@ async function refreshZoneStatus() {
     const node = currentNode;
     const zone = currentZone;
     if (!node || !zone) return;
+    const requestId = ++zoneStatusRefreshId;
 
     let response;
     try {
         response = await getDnsZoneStatus(node, zone);
     } catch (error) {
-        if (node === currentNode) {
+        if (node === currentNode && requestId === zoneStatusRefreshId) {
             setZoneStatus(`Can't reach the server: ${error.message || error}`, true);
         }
         return;
     }
 
-    if (node !== currentNode || zone !== currentZone) return;
+    if (node !== currentNode || zone !== currentZone || requestId !== zoneStatusRefreshId) return;
 
     let data = null;
     try {
         data = await response.json();
     } catch (_) { /* fall through with data === null */ }
+
+    if (node !== currentNode || zone !== currentZone || requestId !== zoneStatusRefreshId) return;
 
     if (!response.ok) {
         setZoneStatus(
@@ -975,7 +988,7 @@ async function refreshTransfers() {
     try {
         response = await getDnsTransfers(node, zone, true);
     } catch (error) {
-        if (node === currentNode) {
+        if (node === currentNode && requestId === transfersRefreshId) {
             setTransfersStatus(`Can't reach the server: ${error.message || error}`, true);
         }
         return;
@@ -1200,7 +1213,7 @@ async function refreshDnssec() {
     try {
         response = await getDnsZoneDnssec(node, zone);
     } catch (error) {
-        if (node === currentNode) {
+        if (node === currentNode && requestId === dnssecRefreshId) {
             setDnssecStatus(`Can't reach the server: ${error.message || error}`, true);
         }
         return;

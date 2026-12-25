@@ -24,6 +24,8 @@ export const appState = {
 
     // Topology data
     currentTopology: null,
+    // The last update from the Lab's feed, as {key, data}: newer than any reply asked for before it.
+    topologyPush: null,
     // Authored Layout for the current lab: the canonical {version, nodes:{id:{x,y}}}
     // fetched fresh from the server on every load. Null when the lab has none.
     authoredLayout: null,

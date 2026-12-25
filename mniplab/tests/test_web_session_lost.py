@@ -32,9 +32,9 @@ class SessionLostTests(LiveServerCase):
                 ),
             )
 
-            page.evaluate("""async () => {
-                const { updateStatus } = await import('/static/js/lab/lifecycle.js');
-                await updateStatus();
+            # Not awaited: the refusal reloads the page, and with it this script.
+            page.evaluate("""() => {
+                import('/static/js/lab/lifecycle.js').then(m => m.updateStatus());
             }""")
 
             page.wait_for_selector(LOGIN_PAGE)
@@ -55,10 +55,11 @@ class SessionLostTests(LiveServerCase):
             }""")
 
             page.wait_for_selector(LOGIN_PAGE)
-            self.assertFalse(page.evaluate("""async () => {
+            # Waited for, not read once: the page may still be reloading.
+            page.wait_for_function("""async () => {
                 const { appState } = await import('/static/js/state/app-state.js');
-                return appState.isAuthenticated;
-            }"""))
+                return appState.isAuthenticated === false;
+            }""")
 
     def test_a_wrong_password_stays_on_the_login_form(self) -> None:
         """Login's own 401 is a wrong password, not a lost Session."""
@@ -125,10 +126,10 @@ class SessionLostTests(LiveServerCase):
         for helper in ("loadGuide", "loadLayout"):
             with self.subTest(helper=helper), self.signed_in_page() as page:
                 active_sessions.clear()
+                # Not awaited: the refusal reloads the page, and with it this script.
                 page.evaluate(
-                    """async helper => {
-                    const api = await import('/static/js/services/api.js');
-                    await api[helper]('preview-test', 'preview-key');
+                    """helper => {
+                    import('/static/js/services/api.js').then(api => api[helper]('preview-test', 'preview-key'));
                 }""",
                     helper,
                 )

@@ -48,6 +48,8 @@ let pollTimer = null;
 let tickTimer = null;
 let trap = null;
 let cacheRefreshId = 0;
+// Counts up with every read of the rules and every policy put in force since.
+let accessRefreshId = 0;
 // The cache as last polled, with each row's TTL decremented locally by the
 // tick. Held here rather than read back out of the DOM so a re-render always
 // starts from numbers, not from the strings it last printed.
@@ -139,6 +141,7 @@ export function openResolverPanel(nodeName) {
 
     currentNode = nodeName;
     cacheRefreshId += 1;
+    accessRefreshId += 1;
     cacheEntries = [];
     accessRules = [];
     const title = document.getElementById('resolver-modal-title');
@@ -182,6 +185,7 @@ export function closeResolverPanel() {
     }
     currentNode = null;
     cacheRefreshId += 1;
+    accessRefreshId += 1;
     cacheEntries = [];
     accessRules = [];
     editingRule = null;
@@ -214,7 +218,7 @@ async function refreshCache(force = false) {
     try {
         response = await getResolverCache(node);
     } catch (error) {
-        if (node === currentNode) {
+        if (node === currentNode && requestId === cacheRefreshId) {
             setCacheStatus(`Can't reach the server: ${error.message || error}`, true);
         }
         return;
@@ -480,21 +484,22 @@ function setCacheStatus(message, isError) {
 async function refreshAccess() {
     const node = currentNode;
     if (!node) return;
+    const requestId = ++accessRefreshId;
 
     let response;
     try {
         response = await getResolverAccess(node);
     } catch (error) {
-        if (node === currentNode) {
+        if (node === currentNode && requestId === accessRefreshId) {
             setAccessStatus(`Can't reach the server: ${error.message || error}`, true);
         }
         return;
     }
 
-    if (node !== currentNode) return;
+    if (node !== currentNode || requestId !== accessRefreshId) return;
 
     const data = await readJson(response);
-    if (node !== currentNode) return;
+    if (node !== currentNode || requestId !== accessRefreshId) return;
 
     if (!response.ok) {
         setAccessStatus(
@@ -721,6 +726,7 @@ async function applyPolicy(rules, fallbackMessage) {
         }
         showAccessError('');
         resetAccessForm();
+        accessRefreshId += 1;
         accessRules = (data && data.rules) || [];
         setAccessStatus(
             accessRules.length === 0 ? 'No Access Control rules are in force.' : '',
@@ -763,6 +769,7 @@ function setStatus(id, message, isError) {
  * was editing may no longer exist. */
 export function handleResolverAccessBroadcast(data) {
     if (!data || !currentNode || data.node !== currentNode) return;
+    accessRefreshId += 1;
     accessRules = data.rules || [];
     if (editingRule) {
         resetAccessForm();

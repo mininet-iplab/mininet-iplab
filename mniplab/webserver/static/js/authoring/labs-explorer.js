@@ -70,6 +70,8 @@ export function initLabsExplorer(actions) {
     let expandedId = null;
     let openMenu = null;
     let loads = 0;
+    // The drafts have changed, but a row was in use when they were read.
+    let draftsWaiting = false;
     let shown = { drafts: null, examples: null };
     // The open draft's name as typed on the page, which a save has yet to reach.
     let liveName = null;
@@ -119,6 +121,16 @@ export function initLabsExplorer(actions) {
         more.setAttribute('aria-expanded', 'false');
         document.getElementById(more.getAttribute('aria-controls')).hidden = true;
         if (focusButton) more.focus();
+        showWaitingDrafts();
+    }
+
+    // Redrawing the list would close the menu, or end the rename, under the Instructor.
+    const rowInUse = () => Boolean(openMenu || list.querySelector('.authoring-rename-field'));
+
+    function showWaitingDrafts() {
+        if (!draftsWaiting || rowInUse()) return;
+        draftsWaiting = false;
+        refresh();
     }
 
     // Re-rendering a list keeps focus on the same control of the same row.
@@ -213,7 +225,8 @@ export function initLabsExplorer(actions) {
             const open = draftList.value.find(item => item.id === actions.currentId());
             if (open && liveName?.id === open.id) open.catalog.name = liveName.name;
             const seen = JSON.stringify([draftList.value, actions.currentId()]);
-            if (seen !== shown.drafts) {
+            draftsWaiting = seen !== shown.drafts && rowInUse();
+            if (seen !== shown.drafts && !draftsWaiting) {
                 drafts = draftList.value;
                 renderDrafts();
                 shown.drafts = seen;
@@ -329,6 +342,7 @@ export function initLabsExplorer(actions) {
         } else if (button.dataset.action === 'rename') {
             renameInPlace(row.querySelector('[data-action="open"]'), {
                 name: draftName(item),
+                ended: showWaitingDrafts,
                 rename: async name => {
                     try {
                         await actions.rename(item, name);

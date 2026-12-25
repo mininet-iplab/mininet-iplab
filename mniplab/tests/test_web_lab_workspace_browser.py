@@ -9,7 +9,7 @@ import pytest
 
 from mniplab.crossconnect.values import CrossConnectName
 from mniplab.labhandle import LocalLabHandle
-from mniplab.tests.browser import LiveServerCase, box_of, expect, run_async, screenshots, choose_account_item
+from mniplab.tests.browser import HeldReply, LiveServerCase, box_of, expect, run_async, screenshots, choose_account_item
 from mniplab.tests.test_web_multi_lab_browser import MultiLabBrowserCase
 from mniplab.tests.fakes import FakeIntf, FakeLab, FakeNode, use_fresh_cross_connects
 from mniplab.tests.test_web_terminal_budget import FakeSpawner
@@ -644,6 +644,59 @@ class ExternalInterfaceMarkerTests(LiveServerCase):
                 "r1-eth2 (outside)"
             )
             expect(page.locator("#link-context-menu")).not_to_be_visible()
+
+    def test_a_slow_topology_reply_does_not_undo_a_live_update(self) -> None:
+        """The Lab's feed can tell the page more than a reply asked for before it."""
+        with self.signed_in_page(role="learner") as page:
+            expect(page.get_by_role("button", name=self.name(self.NO_CARRIER), exact=True)).to_be_visible()
+            slow = HeldReply(page, "**/topology")
+            page.evaluate("""() => {
+                import('/static/js/lab/lifecycle.js').then(m => m.loadTopology());
+            }""")
+            slow.wait()
+
+            self.show_state("link_up")
+            connected = page.get_by_role("button", name=self.name(self.FAR_END_DOWN), exact=True)
+            expect(connected).to_be_visible()
+            slow.release()
+            page.wait_for_timeout(300)  # room for the Layout the reply is drawn with
+
+            expect(connected).to_be_visible(timeout=1000)
+
+    def test_a_slow_topology_reply_is_not_drawn_over_another_lab(self) -> None:
+        """A reply about the Lab the page has left is dropped, by the drawing and by the states' timer."""
+        with self.signed_in_page(role="learner") as page:
+            page.clock.install()
+            page.reload()
+            expect(page.get_by_role("button", name=self.name(self.NO_CARRIER), exact=True)).to_be_visible()
+            other = page.request.get(self.base_url + "/api/labs/fake/topology").text().replace('"r1', '"z1')
+            page.route("**/api/labs/other/topology", lambda route: route.fulfill(
+                content_type="application/json", body=other))
+            show = """async key => {
+                const lab = await import('/static/js/lab/lifecycle.js');
+                await lab.updateStatusFromData({ running: false });
+                await lab.updateStatusFromData({ running: true, key, example: 'static-lab', nodes: 2 });
+                await lab.loadTopology();
+            }"""
+            nodes = page.locator("#topology-canvas .external-marker-text, svg .external-stub-label")
+            for ask in ("import('/static/js/lab/lifecycle.js').then(m => { m.loadTopology(); })", None):
+                with self.subTest(by="load" if ask else "timer"):
+                    page.evaluate(show, "fake")
+                    expect(nodes.filter(has_text="r1-eth2")).to_have_count(1)
+                    slow = HeldReply(page, "**/api/labs/fake/topology")
+                    if ask:
+                        page.evaluate(ask)
+                    else:
+                        page.clock.run_for(10_000)
+                    slow.wait()
+
+                    page.evaluate(show, "other")
+                    expect(nodes.filter(has_text="z1-eth2")).to_have_count(1)
+                    slow.release()
+                    page.clock.run_for(300)  # room for the Layout the reply is drawn with
+
+                    self.assertEqual(nodes.filter(has_text="r1-eth2").count(), 0)
+                    self.assertEqual(nodes.filter(has_text="z1-eth2").count(), 1)
 
     def test_each_state_reads_the_same_name_hover_and_lines_for_a_learner_and_an_instructor(self) -> None:
         """The three states of this Cross-connect read alike to both viewers, in both themes."""

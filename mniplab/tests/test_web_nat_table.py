@@ -20,7 +20,7 @@ from typing import Any, List
 import pytest
 
 from mniplab.labhandle import NodeAttachment
-from mniplab.tests.browser import LiveServerCase
+from mniplab.tests.browser import MIN_TARGET_PX, LiveServerCase
 from mniplab.tests.fakes import wait_until
 from mniplab.tests.test_web_capture import two_node_lab
 from mniplab.webserver import registry
@@ -378,8 +378,7 @@ class NatTablePaneTests(LiveServerCase):
             state = page.inner_text(f"{HEADER} .nat-table-state")
 
         self.assertEqual([b[0] for b in buttons], ["About the NAT Table", "Pause updates", "Close NAT Table"])
-        # WCAG 2.2 target size (minimum): 24 by 24 CSS pixels.
-        self.assertTrue(all(size >= 24 for _, size in buttons), buttons)
+        self.assertTrue(all(size >= MIN_TARGET_PX for _, size in buttons), buttons)
         self.assertEqual(state, "Refreshing every 2 s")
 
     def test_the_header_sits_in_the_tab_row_like_a_captures(self) -> None:

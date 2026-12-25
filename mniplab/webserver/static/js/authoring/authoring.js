@@ -65,6 +65,12 @@ let routerProtocols = [];
 // Who is signed in: a Preview belongs to its Instructor.
 let username = '';
 let sessionExpired = false;
+// How many times this page has signed in again.
+let signIns = 0;
+// Counts up with every draft asked for: only the newest opens when it arrives.
+let opens = 0;
+// The draft whose unsaveable edits the explorer last asked about discarding.
+let discardAsked = null;
 const sessionDialog = document.getElementById('session-dialog');
 let draft = null;
 const lessonFiles = createLessonFiles({ onChange: () => updateDirtyState() });
@@ -125,6 +131,7 @@ async function request(url, options = {}) {
     if (sessionExpired) {
         throw Object.assign(new Error('Sign in again to save your edits.'), { status: 401 });
     }
+    const asked = signIns;
     const response = await fetch(url, {
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
@@ -132,7 +139,7 @@ async function request(url, options = {}) {
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
-        if (response.status === 401) recoverSession();
+        if (response.status === 401) recoverSession(asked);
         const detail = body.detail;
         const error = new Error(
             typeof detail === 'string' ? detail : detail?.message || `Request failed (${response.status})`
@@ -147,7 +154,10 @@ async function request(url, options = {}) {
 }
 
 // Keep the editor and its unsaved draft in memory while authentication returns.
-function recoverSession() {
+// `asked` is signIns when the refused request was sent: a refusal that lands
+// after signing in again is about the Session before.
+function recoverSession(asked) {
+    if (asked !== signIns) return;
     if (!username) {
         window.location.href = '/';
         return;
@@ -905,7 +915,9 @@ function collectForm() {
         if (code || 'code_section' in draft) draft.code_section = code;
     }
     draft.catalog.name = document.getElementById('catalog-name').value;
-    draft.catalog.area = document.getElementById('catalog-area').value;
+    const area = document.getElementById('catalog-area');
+    // Until the page has loaded the Areas, the field cannot show the draft's own.
+    if (area.options.length > 1) draft.catalog.area = area.value;
     draft.catalog.description = document.getElementById('catalog-description').value;
     draft.catalog.protocols = document.getElementById('catalog-protocols').value
         .split(',').map(value => value.trim()).filter(Boolean);
@@ -953,14 +965,20 @@ function focusPalette() {
     document.querySelector('#node-palette [tabindex="0"]')?.focus();
 }
 
+// Create a draft and open it; returns whether it opened.
 async function createDraft(sourceId = null, exampleId = null, revise = false, source = null) {
+    const asked = ++opens;
     const created = await request(api, {
         method: 'POST',
         body: JSON.stringify(exampleId ? { example_id: exampleId, revise, ...(source ? { source } : {}) }
             : sourceId ? { source_id: sourceId } : {}),
     });
-    openDraft(created);
+    if (!await switchDraft(created, asked)) {
+        explorer.refresh();
+        return false;
+    }
     focusPalette();
+    return true;
 }
 
 async function stopPreview() {
@@ -1035,11 +1053,26 @@ async function startPreviewLab() {
     }
 }
 
+// Open a draft that was asked for while another stayed open: what was typed in
+// that one since is saved first, or given up only on a yes. `asked` is `opens`
+// when it was asked for; returns whether it opened, not when a later one was.
+async function switchDraft(documentValue, asked) {
+    if (asked !== opens) return false;
+    const leaving = draft;
+    if (leaving && leaving.id !== documentValue.id && await autosave.flush() !== 'saved'
+        && asked === opens && discardAsked !== leaving
+        && !window.confirm('Discard edits that cannot be saved and open the other draft?')) return false;
+    if (asked !== opens) return false;
+    openDraft(documentValue);
+    return true;
+}
+
 async function openDraftById(draftId) {
+    const asked = ++opens;
     try {
-        openDraft(await request(`${api}/${encodeURIComponent(draftId)}`));
+        await switchDraft(await request(`${api}/${encodeURIComponent(draftId)}`), asked);
     } catch (error) {
-        announce(error.message, true);
+        if (asked === opens) announce(error.message, true);
     }
 }
 
@@ -1090,7 +1123,7 @@ async function removeDraft(item) {
 
 async function startFromExample(example, revise, source = null) {
     try {
-        await createDraft(null, example.id, revise, source);
+        if (!await createDraft(null, example.id, revise, source)) return;
         if (example.kind === 'python' || source === 'recipe') pythonEditor.showLine(1, { focus: true });
         if (source === 'canvas') {
             announce(`Started from the Canvas version of ${example.name}. The Canvas definition can differ from the shipped recipe.`);
@@ -1264,10 +1297,11 @@ async function refreshPython() {
 
 async function downloadPackage() {
     if (!await draftSaved()) return;
+    const asked = signIns;
     try {
         const response = await fetch(pythonUrl('python.zip'), { credentials: 'same-origin' });
         if (!response.ok) {
-            if (response.status === 401) recoverSession();
+            if (response.status === 401) recoverSession(asked);
             const body = await response.json().catch(() => ({}));
             throw new Error(typeof body.detail === 'string' ? body.detail : `Download failed (${response.status})`);
         }
@@ -1498,6 +1532,7 @@ document.getElementById('session-form').addEventListener('submit', async event =
             throw new Error('This account no longer has the Instructor role. Your edits remain in this page.');
         }
         sessionExpired = false;
+        signIns += 1;
         document.getElementById('session-recovery').hidden = true;
         sessionDialog.close();
         if (draft && autosave.state !== 'saved') autosave.edit();
@@ -1761,7 +1796,11 @@ initGuideDialog();
 const explorer = initLabsExplorer({
     listDrafts: loadDraftList,
     currentId: () => draft?.id,
-    settle: async () => !draft || await autosave.flush() === 'saved',
+    settle: async () => {
+        const saved = !draft || await autosave.flush() === 'saved';
+        discardAsked = saved ? null : draft;
+        return saved;
+    },
     open: openDraftById,
     announce,
     create: async () => {
@@ -1804,13 +1843,17 @@ try {
     const { areas } = await request('/api/examples');
     const areaSelect = document.getElementById('catalog-area');
     areas.forEach(area => areaSelect.add(new Option(area, area)));
+    // A draft opened while this loaded had no Areas to choose from yet.
+    if (draft) areaSelect.value = draft.catalog.area || '';
     const drafts = await loadDraftList();
-    document.getElementById('authoring-status').textContent = 'Shared drafts are ready.';
+    document.getElementById('authoring-status').textContent = draft ? '' : 'Shared drafts are ready.';
     const adaptId = new URLSearchParams(window.location.search).get('adapt');
     if (adaptId) {
         await createDraft(null, adaptId);
         window.history.replaceState(null, '', '/authoring');
         announce('Created an editable draft from the Lab Example. Publish as new to keep the original.');
+    } else if (draft) {
+        // Started or opened while the page loaded: it stays, with its unsaved edits.
     } else if (wasClosed()) {
         document.getElementById('authoring-status').textContent = NO_DRAFT_OPEN;
     } else if (drafts.length) {
