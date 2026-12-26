@@ -19,6 +19,8 @@ import asyncio
 import time
 from typing import Any, Dict, List, Set, Tuple
 
+import pytest
+
 from mniplab.labhandle import LocalLabHandle
 from mniplab.tests.labs import LabCase, authored_nat_test_lab, collect
 from mniplab.tests.test_multi_lab_concurrency import _host_uplink_address
@@ -55,6 +57,7 @@ def ends(packets: List[Dict[str, Any]]) -> Set[Tuple[str, str]]:
     return {(p["summary"]["source"], p["summary"]["destination"]) for p in packets}
 
 
+@pytest.mark.shares_host
 class NATTestLabTests(LabCase):
     """r1 translates for nat1, r2 for nat2; each table and each wire says so."""
 
@@ -175,6 +178,7 @@ class NATTestLabTests(LabCase):
         self.assertEqual({t.state for t in sent}, {"UNREPLIED"})
 
 
+@pytest.mark.shares_host
 class TwoNATLabsTests(LabCase):
     """Two Labs on one definition, on one host: each Router's table is its own."""
 

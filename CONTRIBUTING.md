@@ -108,23 +108,33 @@ when capabilities are present and otherwise skip automatically.
 # parallel on every core (~1 minute), or about 3 minutes without -n
 pytest -m unit -n auto
 
-# Browser suite: frontend UI and API tests driven via Playwright (~10 minutes)
-pytest -m browser
+# Browser suite: frontend UI and API tests driven via Playwright (~9 minutes)
+pytest -m browser -n 3
 # ...or one area of it at a time
-pytest -m browser_authoring   # Lab Authoring (~5.5 minutes)
-pytest -m browser_services    # Service and Speaker panels, captures, NAT Tables (~2.5 minutes)
-pytest -m browser_classroom   # Multi-Lab Mode, Groups, the Learner start screen (~1 minute)
-pytest -m browser_workspace   # Topology, Terminals and the page's common controls (~1 minute)
+pytest -m browser_authoring -n 3   # Lab Authoring (~3.5 minutes)
+pytest -m browser_services -n 3    # Service and Speaker panels, captures, NAT Tables (~1 minute)
+pytest -m browser_classroom -n 3   # Multi-Lab Mode, Groups, the Learner start screen (~2.5 minutes)
+pytest -m browser_workspace -n 3   # Topology, Terminals and the page's common controls (~2 minutes)
 
-# Privileged integration suite: verifies real daemons (~3-4 minutes)
+# Privileged integration suite: verifies real daemons (~12.5 minutes)
 python -m mniplab cleanup
-pytest -m integration
+pytest -m integration -n 2
 python -m mniplab cleanup
 ```
 
 > Every browser test carries exactly one `browser_*` area, usually as one
 > `pytestmark` line per file; collection stops with an error naming any test
 > that has none or two.
+>
+> Each browser worker runs its own Chromium: `-n 3` needs about 1.5 GB of free
+> memory, so use fewer on a smaller machine. More than `-n 2` does not speed the
+> integration suite up, since the tests that share the host run on one worker.
+>
+> An integration test that uses an Internet Gateway, a Cross-connect or an Uplink
+> is marked `shares_host`. One that counts or sweeps what is on the whole host
+> (interfaces, Node shells, `mniplab cleanup`) is marked `whole_host`, and runs
+> while no other integration test does. Never call `mniplab cleanup` or `mn -c`
+> from any other test: it stops every worker's Labs.
 >
 > If the privileged tests report *skipped* rather than running, ask why with
 > `pytest -m integration -rs`.
@@ -216,10 +226,11 @@ enabling realistic ISP peering scenarios with divergent policies.
 Closes #42
 ```
 
-Pull requests are squash-merged, so the **PR title** becomes the commit on
-`main`: give it the same `type(scope): subject` form. A `Co-authored-by:` line
-that credits a person who worked on the change is welcome; leave out trailers
-added by tools.
+Pull requests are normally squash-merged, so the **PR title** becomes the
+commit on `main`: give it the same `type(scope): subject` form. A maintainer
+may rebase-merge a series instead when every commit is clean, passes the checks
+and is worth keeping on its own. A `Co-authored-by:` line that credits a person
+who worked on the change is welcome; leave out trailers added by tools.
 
 ```
 fix(web-ui): correct session timeout handling

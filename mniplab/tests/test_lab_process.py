@@ -120,6 +120,7 @@ class LabProcessTests(unittest.TestCase):
 
         asyncio.run(scenario())
 
+    @pytest.mark.shares_host  # the Lab process sweeps its own key
     def test_a_lab_that_fails_to_build_reports_why(self) -> None:
         broken = os.path.join(self.tmp.name, "broken-lab.py")
         with open(broken, "w") as f:

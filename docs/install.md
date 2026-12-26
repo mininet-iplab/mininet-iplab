@@ -149,8 +149,8 @@ unnecessary, and every command in this project's docs assumes you are already ro
 
 ```bash
 python -m pytest -m unit -q -n auto              # fast, unprivileged unit suite, on every core
-python -m pytest -m browser -q                   # frontend UI and API suite
-python -m pytest -m integration                  # privileged integration suite (real daemons)
+python -m pytest -m browser -q -n 3              # frontend UI and API suite
+python -m pytest -m integration -n 2             # privileged integration suite (real daemons)
 python -m mniplab cleanup                        # between lab runs
 ```
 

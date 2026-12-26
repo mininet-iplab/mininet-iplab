@@ -9,6 +9,7 @@ process sweep. Each scenario previews one existing Service-family Test Lab.
 import os
 
 import httpx2
+import pytest
 
 from mniplab.tests.authoring_fixtures import (
     RealLabAuthoringFixture, host_node, root_interfaces, router_node,
@@ -88,6 +89,7 @@ class KeepExclusionTests(RealLabAuthoringFixture):
 class PreviewRecoveryTests(RealLabAuthoringFixture):
     """A Preview whose real Lab fails to start leaves the host as it found it."""
 
+    @pytest.mark.whole_host
     def test_a_failed_preview_start_leaves_nothing_and_frees_the_shared_slot(self) -> None:
         self._real_labs("single")
         failing = {"stage": "before-daemons", "command": "exit 3", "timeout": 5,

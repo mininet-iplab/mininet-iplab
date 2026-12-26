@@ -364,7 +364,8 @@ class TestLabHostsFileInsideANode:
     @pytest.fixture(autouse=True)
     def cleanup_after_test(self):
         yield
-        os.system('mn -c >/dev/null 2>&1')
+        if not os.environ.get('PYTEST_XDIST_WORKER'):  # it would stop other workers' Labs
+            os.system('mn -c >/dev/null 2>&1')
 
     def test_shared_hosts_file_is_a_file_and_readable_inside_a_node(self):
         net = mnIPLab(topo=None, controller=None)

@@ -1,11 +1,14 @@
 """Pytest marker handling and shared fixtures for Mininet-IPLab tests."""
 
+import fcntl
 import gc
+import glob
 import logging
 import os
 import shutil
 import subprocess
 import tempfile
+from collections import Counter
 from functools import lru_cache
 
 import pytest
@@ -150,19 +153,56 @@ def _switches_need_requires_ovs(
         monkeypatch.setattr("mniplab.net.ensure_ovs_available", _undeclared_switch)
 
 
-@pytest.fixture(autouse=True)
-def _shared_host_tests_run_alone(request: pytest.FixtureRequest) -> None:
-    """Fail an integration or browser test run under pytest-xdist, before it starts anything.
+def _undeclared_host_state(*_args: Any, **_kwargs: Any) -> None:
+    """Refuse host-wide state to an integration test that did not declare shares_host."""
+    raise AssertionError(
+        "this test starts an Internet Gateway or joins a Cross-connect but is not marked "
+        "shares_host; mark it, so pytest-xdist never runs it beside another test that does"
+    )
 
-    Parallel runs are for the unit tier: these tests share the host's Labs,
-    ports and Open vSwitch with every other one.
+
+@pytest.fixture(autouse=True)
+def _host_state_needs_shares_host(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make an integration test that uses host-wide state declare shares_host."""
+    node = request.node
+    if node.get_closest_marker("integration") and not node.get_closest_marker("shares_host"):
+        monkeypatch.setattr("mniplab.nodelib.acquire_ip_forward_lease", _undeclared_host_state)
+        monkeypatch.setattr("mniplab.crossconnect.bridge.join", _undeclared_host_state)
+
+
+@pytest.fixture(autouse=True)
+def _integration_tests_share_the_host(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """Under pytest-xdist, keep every other integration test off a ``whole_host`` test.
+
+    A whole_host test holds the host lock alone; the others hold it together.
+    Everyone passes the gate first, so tests that keep starting cannot keep a
+    whole_host test waiting.
     """
     node = request.node
-    if os.environ.get("PYTEST_XDIST_WORKER") and (
-        node.get_closest_marker("integration") or node.get_closest_marker("browser")
-    ):
-        pytest.fail("integration and browser tests share the host; run them without -n",
-                    pytrace=False)
+    if not os.environ.get("PYTEST_XDIST_WORKER") or not node.get_closest_marker("integration"):
+        yield
+        return
+    leftovers = request.config.workerinput["host_leftovers"]  # type: ignore[attr-defined]
+    if leftovers:
+        pytest.fail(_leftovers_message(leftovers), pytrace=False)
+    # Beside the workers' own directories, so a whole_host sweep leaves it.
+    folder = os.path.dirname(os.environ["MNIPLAB_TMP_DIR"])
+    os.makedirs(folder, exist_ok=True)
+    alone = node.get_closest_marker("whole_host") is not None
+    if not alone and not node.get_closest_marker("shares_host"):
+        # A Lab's sweep also deletes every empty Cross-connect bridge on the
+        # host, which may be one that another worker's test is about to join.
+        monkeypatch.setattr("mniplab.crossconnect.bridge.delete_empty_bridges", lambda: None)
+    with (open(os.path.join(folder, "gate.lock"), "w", encoding="utf-8") as gate,
+          open(os.path.join(folder, "host.lock"), "w", encoding="utf-8") as host):
+        fcntl.flock(gate, fcntl.LOCK_EX)
+        fcntl.flock(host, fcntl.LOCK_EX if alone else fcntl.LOCK_SH)
+        fcntl.flock(gate, fcntl.LOCK_UN)
+        yield
 
 
 @pytest.fixture
@@ -278,6 +318,10 @@ def _has_browser() -> tuple[bool, str]:
 BROWSER_AREAS = ("browser_authoring", "browser_services", "browser_classroom", "browser_workspace")
 
 
+# The most tests of one browser class that pytest-xdist keeps on one worker.
+BROWSER_TESTS_PER_GROUP = 20
+
+
 def _browser_area_errors(items) -> list:
     """Name each browser test without exactly one area, and each other test with one."""
     errors = []
@@ -313,9 +357,22 @@ def pytest_collection_modifyitems(config, items):
     # A unit test that declares requires_root makes real links on the host, so
     # two of them on two pytest-xdist workers collide on a name; they share one.
     if config.pluginmanager.hasplugin("xdist"):
+        browser_tests_seen: Counter[type] = Counter()
         for item in items:
-            if item.get_closest_marker("requires_root"):
+            if item.get_closest_marker("integration"):
+                # Chromium drops its requests (ERR_NETWORK_CHANGED) whenever an
+                # address comes or goes on the host, as shares_host tests make it do.
+                if item.get_closest_marker("shares_host") or item.get_closest_marker("requires_browser"):
+                    item.add_marker(pytest.mark.xdist_group("host"))
+            elif item.get_closest_marker("requires_root"):
                 item.add_marker(pytest.mark.xdist_group("host"))
+            elif item.get_closest_marker("browser") and item.cls is not None:
+                # A class shares one server and one Chromium, so its tests stay
+                # together; a long class is cut up, each piece starting its own.
+                position = browser_tests_seen[item.cls]
+                browser_tests_seen[item.cls] += 1
+                piece = position // BROWSER_TESTS_PER_GROUP
+                item.add_marker(pytest.mark.xdist_group(f"{item.cls.__qualname__}-{piece}"))
 
     for item in items:
         if (
@@ -353,6 +410,9 @@ def pytest_collection_modifyitems(config, items):
 def _host_leftovers() -> list[str]:
     """Name what a Lab, a Cross-connect or a privileged test holds on the host now."""
     found = [f"Lab directory {os.path.join(LABS_DIR, key)}" for key in sorted(_lab_dirs())]
+    # A killed pytest-xdist run leaves its Labs under each worker's own directory.
+    workers = os.path.join(os.path.dirname(LABS_DIR), "xdist", "*", os.path.basename(LABS_DIR), "*")
+    found += [f"Lab directory {path}" for path in sorted(glob.glob(workers))]
     try:
         found += [f"namespace {name} (ip netns)" for name in sorted(os.listdir(NETNS_DIR))]
     except FileNotFoundError:
@@ -366,6 +426,22 @@ def _host_leftovers() -> list[str]:
     return found
 
 
+def _leftovers_message(leftovers: list[str]) -> str:
+    listing = "\n".join(f"  {entry}" for entry in leftovers)
+    return ("the host already holds these, from a running Lab or a killed test run:\n"
+            f"{listing}\n"
+            "Stop the Lab, or remove them (python -m mniplab cleanup, but never in a "
+            "container that runs serve, which it would kill), then run again.")
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node: Any) -> None:
+    """Tell each pytest-xdist worker what the host held before any of them started."""
+    if not hasattr(node.config, "_host_leftovers"):
+        node.config._host_leftovers = _host_leftovers()
+    node.workerinput["host_leftovers"] = node.config._host_leftovers
+
+
 def pytest_collection_finish(session: pytest.Session) -> None:
     """Stop an integration run at once when the host already holds a Lab's leftovers.
 
@@ -374,21 +450,14 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     still running is refused the same way, since the tests would sweep it.
     """
     # A pytest-xdist worker's exit message never reaches the terminal; there,
-    # _shared_host_tests_run_alone fails each integration test instead.
+    # _integration_tests_share_the_host fails each integration test instead.
     if os.environ.get("PYTEST_XDIST_WORKER"):
         return
     if not any(item.get_closest_marker("integration") for item in session.items):
         return
     leftovers = _host_leftovers()
     if leftovers:
-        listing = "\n".join(f"  {entry}" for entry in leftovers)
-        pytest.exit(
-            "the host already holds these, from a running Lab or a killed test run:\n"
-            f"{listing}\n"
-            "Stop the Lab, or remove them (python -m mniplab cleanup, but never in a "
-            "container that runs serve, which it would kill), then run again.",
-            returncode=pytest.ExitCode.USAGE_ERROR,
-        )
+        pytest.exit(_leftovers_message(leftovers), returncode=pytest.ExitCode.USAGE_ERROR)
 
 
 # A Lab a test starts and never stops keeps its directory under LABS_DIR, and a

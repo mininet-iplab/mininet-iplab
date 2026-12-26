@@ -335,6 +335,7 @@ _TCP_CLIENT = (
 
 
 @pytest.mark.requires_ovs
+@pytest.mark.shares_host
 class UplinkLabCase(LabCase):
     """Two Labs on a Cross-connect with an Uplink to a far end in a network namespace.
 
@@ -1284,6 +1285,7 @@ class FarServer:
 
 
 @pytest.mark.requires_ovs
+@pytest.mark.shares_host
 class UplinkRstpLabTests(LabCase):
     """A hub with a Lab and server Uplinks to two far servers that run RSTP: a ring between the far ends is blocked, not cut.
 

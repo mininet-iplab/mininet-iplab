@@ -162,6 +162,7 @@ class HostDefaultRouteTests(LabCase):
         self.assertEqual(_default_route(h1, 4), '')
         self.assertEqual(_default_route(h1, 6), '')
 
+    @pytest.mark.shares_host
     def test_a_nat_gateways_route_for_its_peer_is_installed_as_written(self) -> None:
         """The NAT is on port 1, so its route does not take the lowest-numbered Interface."""
         net = self.lab()

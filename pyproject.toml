@@ -55,8 +55,8 @@ web = [
 ]
 dev = [
     "pytest>=8.0.0",          # runs the unit and integration suites
-    "pytest-xdist>=3.5.0",    # runs the unit tier in parallel (-n auto); the
-                               # integration and browser tiers stay serial
+    "pytest-xdist>=3.5.0",    # runs every tier in parallel: unit -n auto,
+                               # browser -n 3, integration -n 2
     "httpx2>=0.1.0",          # Starlette's TestClient requires it; the plain-httpx
                                # fallback works but Starlette deprecates it, so this
                                # is the correct choice rather than a workaround
@@ -117,5 +117,7 @@ markers = [
     "requires_docker: tests that require a reachable Docker CLI/daemon",
     "requires_ovs: tests that build a switch, which needs a usable Open vSwitch",
     "requires_browser: tests that drive a real browser via Playwright",
+    "shares_host: integration tests using host-wide state (Cross-connects, NAT Gateways); under pytest-xdist they share one worker",
+    "whole_host: integration tests that count or sweep the whole host; under pytest-xdist no other integration test runs beside them",
     "slow: tests that may take noticeably longer than the unit suite",
 ]

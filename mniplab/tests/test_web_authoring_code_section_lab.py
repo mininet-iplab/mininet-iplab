@@ -5,6 +5,7 @@ import subprocess
 from typing import Any, Dict, Tuple
 
 import httpx2
+import pytest
 
 from mniplab.tests.authoring_fixtures import (
     RealLabAuthoringFixture, host_node, root_interfaces, router_node,
@@ -90,6 +91,7 @@ class CodeSectionLabTests(RealLabAuthoringFixture):
 class RecordOnlyDrawingLabTests(RealLabAuthoringFixture):
     """Drawing a script records its Nodes and Links and builds nothing."""
 
+    @pytest.mark.whole_host
     def test_drawing_a_script_creates_no_network_that_its_preview_does(self) -> None:
         self._real_labs("multi")
 

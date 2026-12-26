@@ -239,7 +239,8 @@ def _stop_or_sweep(net: Any) -> None:
         from mniplab.cleanup import cleanup_mininet_leftovers, emergency_cleanup
 
         emergency_cleanup(net=net)
-        if not getattr(net, 'lab_key', None):
+        # Under pytest-xdist, mn -c would take the other workers' Labs down too.
+        if not getattr(net, 'lab_key', None) and not os.environ.get('PYTEST_XDIST_WORKER'):
             cleanup_mininet_leftovers(verbose=False)
         raise
 

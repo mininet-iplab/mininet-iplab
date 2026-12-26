@@ -37,6 +37,7 @@ from mniplab.tests.labs import _stop_or_sweep
 
 @pytest.mark.integration
 @pytest.mark.requires_root
+@pytest.mark.shares_host
 class TestMultiLabConcurrency(unittest.TestCase):
     """Verify concurrency isolation between multiple Labs running in one process."""
 
@@ -313,6 +314,7 @@ def _ip_forward() -> str:
 @pytest.mark.integration
 @pytest.mark.requires_root
 @pytest.mark.requires_ovs
+@pytest.mark.shares_host
 @pytest.mark.requires_docker
 @pytest.mark.slow
 class TestMultiLabRootNamespaceObjects(unittest.TestCase):
@@ -578,6 +580,7 @@ class TestMultiLabRootNamespaceObjects(unittest.TestCase):
             _stop_or_sweep(net1)
             _stop_or_sweep(net2)
 
+    @pytest.mark.whole_host
     def test_full_cleanup_removes_rules_and_tables_for_all_labs(self) -> None:
         """python -m mniplab cleanup leaves no ip rules, table routes, or raw CT rules."""
         cleaned = False

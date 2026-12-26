@@ -121,6 +121,7 @@ def _relaying_lab() -> mnIPLab:
 @pytest.mark.integration
 @pytest.mark.requires_root
 @pytest.mark.requires_ovs
+@pytest.mark.shares_host
 class CrossConnectRelayedPoolLabTests(LabCase):
     """A Relay in one Lab reaches a DHCP Service in another over a Cross-connect."""
 
@@ -144,6 +145,7 @@ class CrossConnectRelayedPoolLabTests(LabCase):
 @pytest.mark.integration
 @pytest.mark.requires_root
 @pytest.mark.requires_ovs
+@pytest.mark.shares_host
 class CrossConnectLabTests(LabCase):
     """Labs meet across a Cross-connect as if plugged into one switch, and let go as they stop."""
 
@@ -270,6 +272,7 @@ class CrossConnectLabTests(LabCase):
 @pytest.mark.integration
 @pytest.mark.requires_root
 @pytest.mark.requires_ovs
+@pytest.mark.shares_host
 class CrossConnectCleanupLabTests(unittest.TestCase):
     """Cleanup sweeps a Cross-connect and an End that no Lab is left holding."""
 
@@ -301,6 +304,7 @@ def _canvas_topology(address: str) -> Dict[str, Any]:
 @pytest.mark.integration
 @pytest.mark.requires_root
 @pytest.mark.requires_ovs
+@pytest.mark.shares_host
 class CanvasExternalInterfaceLabTests(LabCase):
     """A Canvas draft's External Interface is an Interface like any other: its generated script connects it."""
 

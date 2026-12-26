@@ -47,6 +47,8 @@ def _per_example(entry: Dict[str, Any]) -> Any:
         marks.append(pytest.mark.requires_ovs)
     if "addContainer(" in source:
         marks.append(pytest.mark.requires_docker)
+    if any(call in source for call in ("addNAT(", "addTransit(", "addExternalInterface(")):
+        marks.append(pytest.mark.shares_host)
     return pytest.param(entry, id=entry["id"], marks=marks)
 
 

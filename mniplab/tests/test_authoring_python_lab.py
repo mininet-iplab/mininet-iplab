@@ -24,6 +24,13 @@ CHECKOUT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 GUIDE = "# Exported lesson\n\nPing h2 from h1 through r1.\n"
 
 
+def _clean_host() -> None:
+    """Sweep the host, except under pytest-xdist: it would stop the other workers' Labs."""
+    if not os.environ.get("PYTEST_XDIST_WORKER"):
+        subprocess.run([sys.executable, "-m", "mniplab", "cleanup"], cwd=CHECKOUT,
+                       capture_output=True, check=False)
+
+
 def _free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -81,8 +88,7 @@ class UnpackedPackage:
                 os.killpg(self.process.pid, signal.SIGKILL)
                 self.process.wait()
         os.close(self.master)
-        subprocess.run([sys.executable, "-m", "mniplab", "cleanup"], cwd=CHECKOUT,
-                       capture_output=True, check=False)
+        _clean_host()
         return self.process.returncode
 
 
@@ -125,8 +131,7 @@ class DownloadedPythonLabTests(LabCase):
             archive.extractall(elsewhere.name)
         self.root = os.path.join(elsewhere.name, "exported-lesson")
         self.env = {**os.environ, "PYTHONPATH": CHECKOUT}
-        subprocess.run([sys.executable, "-m", "mniplab", "cleanup"], cwd=CHECKOUT,
-                       capture_output=True, check=False)
+        _clean_host()
 
     def test_cli_run_reads_its_seed_and_routes_between_hosts(self) -> None:
         lab = UnpackedPackage(self.root, "exported-lesson.py", env=self.env)
@@ -228,8 +233,7 @@ class PythonDraftLabTests(LabCase):
     """A Python draft's Lab runs from its own folder, as Preview and the Catalog start it."""
 
     def setUp(self) -> None:
-        subprocess.run([sys.executable, "-m", "mniplab", "cleanup"], cwd=CHECKOUT,
-                       capture_output=True, check=False)
+        _clean_host()
         storage = tempfile.TemporaryDirectory()
         self.addCleanup(storage.cleanup)
         self.repository = AuthoringRepository(storage.name)

@@ -15,6 +15,8 @@ from __future__ import annotations
 import shlex
 from typing import Any, List
 
+import pytest
+
 from mniplab.errors import ConfigurationError
 from mniplab.labhandle import LocalLabHandle
 from mniplab.routernat import PortForward
@@ -162,6 +164,7 @@ class RouterNATRefusalTests(LabCase):
         with self.assertRaisesRegex(ConfigurationError, "r1.*outside"):
             self.start(net)
 
+    @pytest.mark.shares_host
     def test_an_outside_mark_facing_an_internet_gateway_stops_the_lab(self) -> None:
         net = self.lab()
         r1 = net.addRouter("r1")
