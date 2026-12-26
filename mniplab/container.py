@@ -409,32 +409,16 @@ class ContainerLink(Link):
             quietRun(f"ip link del {intfname1} 2>/dev/null")
             quietRun(f"ip link del {intfname2} 2>/dev/null")
 
-        if isinstance(node2, ContainerHost):
-            netns2 = node2._get_container_pid()
-        elif node2 is not None:
-            netns2 = node2.pid
-        else:
-            netns2 = 1  # host namespace
+        def end(name: str, addr: Optional[str], node: Optional[Any]) -> str:
+            if isinstance(node, ContainerHost):
+                pid = node._get_container_pid()
+            else:
+                pid = node.pid if node is not None else 1  # 1: the host's namespace
+            return f"{name} " + (f"address {addr} " if addr else "") + f"netns {pid}"
 
-        addr1_part = f"address {addr1} " if addr1 else ""
-        addr2_part = f"address {addr2} " if addr2 else ""
-
-        # Create pair from host: intfname1 in root ns, intfname2 straight into netns2.
-        out = quietRun(
-            f"ip link add name {intfname1} {addr1_part}"
-            f"type veth peer name {intfname2} {addr2_part}"
-            f"netns {netns2}"
-        )
+        # Each end goes straight into its Node's namespace: a Node's end carries
+        # no Lab key, so in the host's it could meet another Lab's of that name.
+        out = quietRun(f"ip link add name {end(intfname1, addr1, node1)} "
+                       f"type veth peer name {end(intfname2, addr2, node2)}")
         if out:
             raise Exception(f"Error creating interface pair ({intfname1},{intfname2}): {out}")
-
-        # Move intfname1 into node1's namespace if needed.
-        if isinstance(node1, ContainerHost):
-            out = quietRun(f"ip link set {intfname1} netns {node1._get_container_pid()}")
-            if out:
-                raise Exception(f"Error moving {intfname1} to container {node1.name}: {out}")
-        elif node1 is not None and getattr(node1, "inNamespace", False):
-            out = quietRun(f"ip link set {intfname1} netns {node1.pid}")
-            if out:
-                raise Exception(f"Error moving {intfname1} to node {node1.name}: {out}")
-        # else: intfname1 stays in host namespace (switch, bridge, etc.)

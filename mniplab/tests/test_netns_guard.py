@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from mininet import util as mininet_util
 
+from mniplab.container import ContainerHost, ContainerLink
 from mniplab.errors import LinkError, NamespaceError, NamespaceGuardError
 from mniplab.namespace import (
     PRIVATE_NAMESPACES_ENV_VAR,
@@ -114,14 +115,38 @@ class InstalledGuardTests(unittest.TestCase):
             with self.assertRaises(NamespaceGuardError):
                 mininet_util.makeIntfPair('h1-eth0', 'h2-eth0', node1=node)
 
-    def test_make_intf_pair_with_both_nodes_passes_through(self):
-        """A normal two-node creation is untouched by the guard."""
+    def _created(self, name, in_namespace):
+        """The host commands that link private h1 to a second Node."""
         node, as_shell = self._capable_shell('h1')
-        other = FakeNode('h2')
-        other.inNamespace = True
+        other = FakeNode(name.split('-eth')[0])
+        other.inNamespace = in_namespace
         other.pid = 4343
-        with patch.object(mininet_util, 'quietRun', return_value=''):
+        with patch.object(mininet_util, 'quietRun', return_value='') as run:
             with as_shell:
+                mininet_util.makeIntfPair('h1-eth0', name, '02:00:00:00:00:01', None, node, other)
+        return [call.args[0] for call in run.call_args_list]
+
+    def test_a_private_nodes_link_is_made_with_each_end_in_its_nodes_namespace(self):
+        """No end passes through the host's namespace, where another Lab's h1-eth0 may be."""
+        self.assertEqual(self._created('h2-eth0', in_namespace=True), [
+            'ip link add name h1-eth0 address 02:00:00:00:00:01 netns 4242 '
+            'type veth peer name h2-eth0 netns 4343',
+        ])
+
+    def test_only_a_host_end_is_cleared_of_a_crashed_runs_leftover(self):
+        """A host end is named by the Lab key; a Node's own end is not, and is left alone."""
+        commands = self._created('k01-s1-eth1', in_namespace=False)
+
+        self.assertEqual(commands[0], 'ip link del k01-s1-eth1')
+        self.assertEqual(len(commands), 2)
+
+    def test_a_refused_pair_names_both_interfaces(self):
+        """The kernel's own reason reaches the caller."""
+        node, _ = self._capable_shell('h1')
+        other = FakeNode('h2')
+        other.pid = 4343
+        with patch.object(mininet_util, 'quietRun', return_value='RTNETLINK answers: File exists\n'):
+            with self.assertRaisesRegex(RuntimeError, r'h1-eth0, h2-eth0\): .*File exists'):
                 mininet_util.makeIntfPair('h1-eth0', 'h2-eth0', node1=node, node2=other)
 
     def test_fast_path_link_creation_fails_closed_through_mininet_link(self):
@@ -158,6 +183,24 @@ class InstalledGuardTests(unittest.TestCase):
                 with as_shell:
                     mininet_util.makeIntfPair('h1-eth0', 'h2-eth0', node1=node)
                     self.assertTrue(mininet_util.moveIntfNoRetry('h1-eth0', node))
+
+
+class ContainerLinkPairTests(unittest.TestCase):
+    """A Container Host's link is created in place too."""
+
+    def test_neither_end_passes_through_the_hosts_namespace(self):
+        """Both ends name a namespace in the one command that creates them."""
+        container = object.__new__(ContainerHost)
+        host = FakeNode('h1')
+        host.pid = 4343
+        for node1, node2, pids in ((container, host, (77, 4343)), (host, container, (4343, 77))):
+            with self.subTest(first=type(node1).__name__):
+                with patch.object(ContainerHost, '_get_container_pid', return_value=77), \
+                        patch('mniplab.container.quietRun', return_value='') as run:
+                    ContainerLink.makeIntfPair('a-eth0', 'b-eth0', None, None, node1, node2,
+                                               deleteIntfs=False)
+                run.assert_called_once_with(
+                    f'ip link add name a-eth0 netns {pids[0]} type veth peer name b-eth0 netns {pids[1]}')
 
 
 if __name__ == '__main__':

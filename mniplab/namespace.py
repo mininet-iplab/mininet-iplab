@@ -38,7 +38,7 @@ import os
 import pty
 import select
 from subprocess import Popen
-from typing import Any, List, Optional, Sequence
+from typing import Any, List, Optional, Sequence, Tuple
 
 # Re-exported so callers can `from mniplab.namespace import NamespaceError`
 # alongside the capability helper, without needing to know it lives in the
@@ -202,8 +202,36 @@ def guard_netns_fallback(caller: Any, description: str) -> None:
         f"Refusing to {description} from node '{name}': Mininet's 'netns 1' "
         f"fallback would silently place the interface in '{name}' itself "
         f"rather than the root namespace. Links touching a Private Namespace "
-        f"Node must be created host-side (fast=False)."
+        f"Node must be created host-side, naming both its Nodes."
     )
+
+
+def _create_pair_in_place(*ends: Tuple[str, Optional[str], Any]) -> None:
+    """Create a veth pair from the host, each end already in its Node's namespace.
+
+    Mininet's host-side path makes both ends in the host's namespace and then
+    moves them. A Node's end has no Lab key in its name, so there two Labs
+    starting together take, or delete, each other's ``h1-eth0``.
+
+    Args:
+        *ends: The two ends, each its interface name, MAC address or None, and Node.
+
+    Raises:
+        RuntimeError: If the kernel refuses the pair.
+    """
+    from mininet import util  # deferred: Mininet import cost is not namespace's
+
+    parts = []
+    for name, addr, node in ends:
+        if not getattr(node, 'inNamespace', True):
+            # A host end carries the Lab key, so this is only ever a crashed
+            # run's leftover of the same Lab.
+            util.quietRun(f'ip link del {name}')
+        parts.append(f'{name} ' + (f'address {addr} ' if addr else '') + f'netns {node.pid}')
+    output = util.quietRun(f'ip link add name {parts[0]} type veth peer name {parts[1]}')
+    if output:
+        names = ', '.join(name for name, _, _ in ends)
+        raise RuntimeError(f'Error creating interface pair ({names}): {output.strip()}')
 
 
 def install_netns_fallback_guard() -> None:
@@ -229,7 +257,12 @@ def install_netns_fallback_guard() -> None:
         node1: Any = None, node2: Any = None,
         *args: Any, **kwargs: Any,
     ) -> Any:
-        """Reject the fallback when node2 is absent and node1's shell is private."""
+        """Create a private Node's pair from the host; reject the fallback when node2 is absent."""
+        if node1 is not None and node2 is not None and (
+            has_private_namespaces(node1) or has_private_namespaces(node2)
+        ):
+            _create_pair_in_place((intf1, addr1, node1), (intf2, addr2, node2))
+            return None
         if node2 is None:
             _check(node1, f"create veth pair ({intf1}, {intf2})")
         return _original_make_intf_pair(

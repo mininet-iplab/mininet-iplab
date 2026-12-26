@@ -35,24 +35,24 @@ class AddLinkNamespacePolicyTests(unittest.TestCase):
             result = self.lab.addLink(node1, node2, cls=cls, **params)
         return result, parent_add_link
 
-    def test_capable_endpoint_uses_non_fast_creation_path(self):
+    def test_capable_endpoint_hands_both_nodes_to_the_host_side_path(self):
         """A capable endpoint forces a normal Link to be built host-side."""
         capable = self._node('h1', private_namespace_capable=True)
         ordinary = self._node('h2')
 
-        result, parent_add_link = self._add_link(capable, ordinary, fast=True)
+        result, parent_add_link = self._add_link(capable, ordinary, fast=False)
 
         self.assertIs(result, parent_add_link.return_value)
-        self.assertFalse(parent_add_link.call_args.kwargs['fast'])
+        self.assertTrue(parent_add_link.call_args.kwargs['fast'])
 
-    def test_capability_on_second_endpoint_also_uses_non_fast_path(self):
+    def test_capability_on_second_endpoint_also_uses_the_host_side_path(self):
         """The policy applies when only the second endpoint is capable."""
         ordinary = self._node('h1')
         capable = self._node('h2', private_namespace_capable=True)
 
         _, parent_add_link = self._add_link(ordinary, capable)
 
-        self.assertFalse(parent_add_link.call_args.kwargs['fast'])
+        self.assertTrue(parent_add_link.call_args.kwargs['fast'])
 
     def test_ordinary_nodes_keep_mininet_default_path(self):
         """Two ordinary Nodes do not receive a new fast-path override."""
@@ -74,7 +74,7 @@ class AddLinkNamespacePolicyTests(unittest.TestCase):
         _, parent_add_link = self._add_link(capable, ordinary, cls=SpecializedLink)
 
         self.assertIs(parent_add_link.call_args.args[4], SpecializedLink)
-        self.assertFalse(parent_add_link.call_args.kwargs['fast'])
+        self.assertTrue(parent_add_link.call_args.kwargs['fast'])
 
     def test_container_link_keeps_specialized_host_side_path(self):
         """ContainerLink keeps its own host-side implementation and class selection."""

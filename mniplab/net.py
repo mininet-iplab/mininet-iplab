@@ -697,8 +697,9 @@ class mnIPLab(LabPathResolverMixin, Mininet):
 
         # A normal Link creates its veth pair from node1's shell by default.
         # A capable Node's shell may be in a private PID namespace, so make
-        # that path host-side.  ContainerLink already has its own host-side
-        # implementation and needs fast=True to receive both Node objects.
+        # that path host-side: with fast=True Mininet hands both Nodes to
+        # makeIntfPair, whose wrapper then creates each end in its Node's
+        # namespace. ContainerLink already has its own host-side implementation.
         link_cls = self.link if cls is None else cls
         host_side_required = (
             has_private_namespaces(node1) or has_private_namespaces(node2)
@@ -706,7 +707,7 @@ class mnIPLab(LabPathResolverMixin, Mininet):
             isinstance(link_cls, type) and issubclass(link_cls, ContainerLink)
         )
         if host_side_required:
-            params['fast'] = False
+            params['fast'] = True
 
         # Create the link
         try:
