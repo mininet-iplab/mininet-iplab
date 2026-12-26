@@ -199,24 +199,24 @@ that declares a Validator stops at start, pointing here, when one is missing.
 - **FRR's RPKI module** (`bgpd_rpki.so`), from the `frr-rpki-rtrlib` package
   in the same FRR repository as `frr`, at the same version. When it is
   installed, every Router's `bgpd` loads it (`-M rpki`).
-- **Routinator** 0.16.1, the Validator, from NLnet Labs' apt repository
+- **Routinator** 0.16.2, the Validator, from NLnet Labs' apt repository
   ([packages.nlnetlabs.nl](https://packages.nlnetlabs.nl/)), packaged for
   amd64 and arm64.
-- **Krill** v0.16.1, the RPKI CA (`krill` and `krillc` on `PATH`), the
+- **Krill** v0.16.2, the RPKI CA (`krill` and `krillc` on `PATH`), the
   same release on both architectures. On amd64 the containers install
   NLnet Labs' Debian package from the same repository; on arm64, which it
   has no package for, they copy the static binaries from the official
-  `nlnetlabs/krill:v0.16.1` image. Krill's source is
-  <https://github.com/NLnetLabs/krill/tree/v0.16.1>, under MPL-2.0; the
+  `nlnetlabs/krill:v0.16.2` image. Krill's source is
+  <https://github.com/NLnetLabs/krill/tree/v0.16.2>, under MPL-2.0; the
   containers carry that licence and the notices of what is linked into it
   under `/usr/share/doc/krill/` (in the repository, `licenses/krill/`).
 
 ```bash
 sudo apt-get install frr-rpki-rtrlib routinator
 # Krill on amd64
-sudo apt-get install krill=0.16.1-1bookworm
+sudo apt-get install krill=0.16.2-1bookworm
 # Krill on arm64: the static binaries from the official image
-cid=$(docker create --platform linux/arm64 nlnetlabs/krill:v0.16.1)
+cid=$(docker create --platform linux/arm64 nlnetlabs/krill:v0.16.2)
 for b in krill krillc; do sudo docker cp "$cid:/usr/local/bin/$b" /usr/local/bin/; done
 docker rm "$cid"
 ```

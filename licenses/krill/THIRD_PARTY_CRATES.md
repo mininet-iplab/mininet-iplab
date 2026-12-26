@@ -1,11 +1,11 @@
-# Krill v0.16.1: third-party crates
+# Krill v0.16.2: third-party crates
 
 The `krill` and `krillc` binaries in the lab image are Krill's own builds,
 unmodified: NLnet Labs' Debian package on amd64, and on arm64 the static
-binaries from `nlnetlabs/krill:v0.16.1`. Krill itself is MPL-2.0 (see `LICENSE`
-beside this file); its source is https://github.com/NLnetLabs/krill/tree/v0.16.1.
+binaries from `nlnetlabs/krill:v0.16.2`. Krill itself is MPL-2.0 (see `LICENSE`
+beside this file); its source is https://github.com/NLnetLabs/krill/tree/v0.16.2.
 Both builds statically link the Rust crates below. This list is generated
-from Krill's `Cargo.lock` at v0.16.1 by `util/krill_notices.py`, so it
+from Krill's `Cargo.lock` at v0.16.2 by `util/krill_notices.py`, so it
 covers every crate the lock file names, a superset of what one binary links.
 
 Workspace crates (part of Krill): krill.

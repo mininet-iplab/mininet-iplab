@@ -14,6 +14,7 @@ import secrets
 import shlex
 import shutil
 import subprocess
+import time
 from typing import Any, Dict, List, Sequence
 
 from mininet.log import info
@@ -69,6 +70,11 @@ class RPKICAProvisioner:
     TLS_DAYS = 3650
     PERM_USER_RWX_GROUP_RX = 0o755
     READY_TIMEOUT = SERVICE_READY_TIMEOUT
+    # Krill stamps a CA's manifest to the whole second, and Routinator refuses
+    # one not stamped later than the one it holds, for as long as it runs. So a
+    # Validator that read a CA between two changes made in the same second would
+    # never see the second change.
+    MANIFEST_GAP_SECONDS = 1.1
 
     @staticmethod
     def _rpki_nodes(nodes: List[Any]) -> List[Any]:
@@ -339,7 +345,8 @@ class RPKICAProvisioner:
         them are created before any is waited on, so Krill certifies them
         together rather than one after another. Starting ROAs and ASPAs are
         sent only once their CA holds its resources, since Krill refuses a
-        ROA for a prefix the CA does not yet hold.
+        ROA for a prefix the CA does not yet hold. The ROAs, and then the
+        ASPAs, each wait MANIFEST_GAP_SECONDS after the step before them.
 
         Args:
             client: A client on the Node's Krill socket.
@@ -376,13 +383,29 @@ class RPKICAProvisioner:
                         f"Node '{node_name}': Hosted CA {handle} did not receive its "
                         f"resources within {cls.READY_TIMEOUT:.0f}s."
                     )
-                if hosted.roas:
-                    client.update_roas(handle, added=hosted.roas, removed=[])
-                if hosted.aspas:
-                    client.update_aspas(handle, add_or_replace=hosted.aspas, remove=[])
             except KrillError as exc:
                 raise ConfigurationError(
                     f"Node '{node_name}': Hosted CA {handle} refused setup: {exc}"
+                ) from exc
+        with_roas = [hosted for hosted in hosted_cas if hosted.roas]
+        with_aspas = [hosted for hosted in hosted_cas if hosted.aspas]
+        if with_roas:
+            time.sleep(cls.MANIFEST_GAP_SECONDS)
+        for hosted in with_roas:
+            try:
+                client.update_roas(hosted.handle, added=hosted.roas, removed=[])
+            except KrillError as exc:
+                raise ConfigurationError(
+                    f"Node '{node_name}': Hosted CA {hosted.handle} refused setup: {exc}"
+                ) from exc
+        if with_aspas:
+            time.sleep(cls.MANIFEST_GAP_SECONDS)
+        for hosted in with_aspas:
+            try:
+                client.update_aspas(hosted.handle, add_or_replace=hosted.aspas, remove=[])
+            except KrillError as exc:
+                raise ConfigurationError(
+                    f"Node '{node_name}': Hosted CA {hosted.handle} refused setup: {exc}"
                 ) from exc
 
     @classmethod

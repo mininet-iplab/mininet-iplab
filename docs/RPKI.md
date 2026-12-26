@@ -35,8 +35,8 @@ container, see the [RPKI section of install.md](install.md#rpki-optional):
 
 - FRR's RPKI module (`bgpd_rpki.so`, package `frr-rpki-rtrlib`); every
   Router's `bgpd` loads it when it is installed
-- Routinator 0.16.1
-- Krill v0.16.1 (`krill` and `krillc`)
+- Routinator 0.16.2
+- Krill v0.16.2 (`krill` and `krillc`)
 
 A Lab with no RPKI Service needs none of them. A Lab that declares an RPKI CA
 or a Validator stops at start, pointing to install.md, when one is missing.

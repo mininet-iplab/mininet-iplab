@@ -8,8 +8,8 @@
 # `docker buildx imagetools inspect nlnetlabs/krill:<tag>`), then regenerate
 # the notices with `python3 util/krill_notices.py <tag> <digest>` and commit
 # licenses/krill/ in the same change.
-ARG KRILL_VERSION=v0.16.1
-ARG KRILL_DIGEST=sha256:cb80c99b68709cf7579e86250b4566b3a2513df995394e8a81ce89f65b8d2a32
+ARG KRILL_VERSION=v0.16.2
+ARG KRILL_DIGEST=sha256:758a34fa6117f192797078c60bd22192950d4c694dca9a02cbdbadeb4ee47f04
 FROM nlnetlabs/krill:${KRILL_VERSION}@${KRILL_DIGEST} AS krill-arm64
 # amd64 takes nothing from the image, so BuildKit never pulls it there.
 FROM debian:bookworm AS krill-amd64
@@ -49,10 +49,10 @@ FROM debian:bookworm
 ARG KEA_VERSION=3.2.1-isc20260928103142
 # Validator Service: Routinator from NLnet Labs' apt repository (amd64 and
 # arm64). Bumped by hand like Kea.
-ARG ROUTINATOR_VERSION=0.16.1-1bookworm
+ARG ROUTINATOR_VERSION=0.16.2-1bookworm
 # RPKI CA Service on amd64: Krill from the same repository, the release
 # KRILL_VERSION names (see the krill stages).
-ARG KRILL_PACKAGE_VERSION=0.16.1-1bookworm
+ARG KRILL_PACKAGE_VERSION=0.16.2-1bookworm
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PATH="/usr/lib/frr:${PATH}"
 ENV PYTHONUNBUFFERED=1

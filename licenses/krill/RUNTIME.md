@@ -1,4 +1,4 @@
-# Krill v0.16.1: the runtime linked into the binaries
+# Krill v0.16.2: the runtime linked into the binaries
 
 **amd64.** The lab image installs NLnet Labs' Debian package of Krill
 from https://packages.nlnetlabs.nl/. Its `krill` and `krillc` are linked
@@ -6,7 +6,7 @@ dynamically against Debian's own `libc6` and `libssl3`, whose notices are
 installed with those packages under `/usr/share/doc/<package>/copyright`.
 
 **arm64.** The lab image copies the static `krill` and `krillc` from
-`nlnetlabs/krill:v0.16.1@sha256:cb80c99b68709cf7579e86250b4566b3a2513df995394e8a81ce89f65b8d2a32`. Built into them are:
+`nlnetlabs/krill:v0.16.2@sha256:758a34fa6117f192797078c60bd22192950d4c694dca9a02cbdbadeb4ee47f04`. Built into them are:
 
 | Component | Version | Licence |
 |---|---|---|

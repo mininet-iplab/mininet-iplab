@@ -3,8 +3,8 @@
 # Krill as the repository-root Dockerfile installs it: the Debian package on
 # amd64, the static binaries from the official image on arm64. Keep these
 # values and KRILL_PACKAGE_VERSION identical to the ones there.
-ARG KRILL_VERSION=v0.16.1
-ARG KRILL_DIGEST=sha256:cb80c99b68709cf7579e86250b4566b3a2513df995394e8a81ce89f65b8d2a32
+ARG KRILL_VERSION=v0.16.2
+ARG KRILL_DIGEST=sha256:758a34fa6117f192797078c60bd22192950d4c694dca9a02cbdbadeb4ee47f04
 FROM nlnetlabs/krill:${KRILL_VERSION}@${KRILL_DIGEST} AS krill-arm64
 FROM mcr.microsoft.com/devcontainers/base:bookworm AS krill-amd64
 FROM krill-${TARGETARCH} AS krill
@@ -37,8 +37,8 @@ RUN git init -q /opt/mininet \
 FROM mcr.microsoft.com/devcontainers/base:bookworm
 
 ARG KEA_VERSION=3.2.1-isc20260928103142
-ARG ROUTINATOR_VERSION=0.16.1-1bookworm
-ARG KRILL_PACKAGE_VERSION=0.16.1-1bookworm
+ARG ROUTINATOR_VERSION=0.16.2-1bookworm
+ARG KRILL_PACKAGE_VERSION=0.16.2-1bookworm
 ENV DEBIAN_FRONTEND=noninteractive
 
 # Prevent services from being started during image build (temporary)

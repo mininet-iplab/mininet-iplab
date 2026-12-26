@@ -736,6 +736,9 @@ class HostedCAProvisioningTests(unittest.TestCase):
             HostedCA(65001, ["10.1.0.0/24"], roas=["10.1.0.0/24-24 => 65001"]),
             HostedCA(65002, ["10.2.0.0/24"], aspas=["AS65002 => AS65001"]),
         ]
+        clock = patch("mniplab.rpki.provisioner.time")
+        self.sleep = clock.start().sleep
+        self.addCleanup(clock.stop)
 
     def test_every_hosted_ca_is_set_up_before_the_first_wait(self) -> None:
         client = _RecordingKrill()
@@ -757,3 +760,25 @@ class HostedCAProvisioningTests(unittest.TestCase):
         for signed, handle in (("update_roas", "as65001"), ("update_aspas", "as65002")):
             looks = [i for i, c in enumerate(client.calls) if c == ("show_ca", handle)]
             self.assertLess(looks[1], client.calls.index((signed, handle)))
+
+    def test_each_kind_of_starting_object_waits_for_a_later_second(self) -> None:
+        """Manifests stamped in the same second leave a Validator on the first one."""
+        client = _RecordingKrill()
+        self.sleep.side_effect = lambda seconds: client.calls.append(("sleep", str(seconds > 1)))
+        hosted = [
+            HostedCA(asn, [prefix], roas=[f"{prefix}-24 => {asn}"], aspas=[f"AS{asn} => AS65009"])
+            for asn, prefix in ((65001, "10.1.0.0/24"), (65002, "10.2.0.0/24"))
+        ]
+        self.provisioner.provision_hosted_cas(client, "ca", hosted)  # type: ignore[arg-type]
+
+        last_look = max(i for i, (name, _) in enumerate(client.calls) if name == "show_ca")
+        self.assertEqual(client.calls[last_look + 1:], [
+            ("sleep", "True"), ("update_roas", "as65001"), ("update_roas", "as65002"),
+            ("sleep", "True"), ("update_aspas", "as65001"), ("update_aspas", "as65002"),
+        ])
+
+    def test_hosted_cas_without_starting_objects_wait_for_nothing(self) -> None:
+        self.provisioner.provision_hosted_cas(
+            _RecordingKrill(), "ca", [HostedCA(65001, ["10.1.0.0/24"])])  # type: ignore[arg-type]
+
+        self.sleep.assert_not_called()

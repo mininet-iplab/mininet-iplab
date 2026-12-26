@@ -29,7 +29,7 @@ attribution.
 Run it after bumping Krill in the ``Dockerfile``, and commit the result in
 the same change::
 
-    python3 util/krill_notices.py v0.16.1 sha256:<index digest>
+    python3 util/krill_notices.py v0.16.2 sha256:<index digest>
 """
 
 from __future__ import annotations
@@ -187,7 +187,7 @@ def main() -> int:
         The process exit status.
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("tag", help="the Krill git tag, e.g. v0.16.1")
+    parser.add_argument("tag", help="the Krill git tag, e.g. v0.16.2")
     parser.add_argument("digest", help="the image's multi-arch index digest (sha256:...)")
     args = parser.parse_args()
 
