@@ -51,6 +51,13 @@ class TerminalClipboardLabTests(ClassroomFixture):
                             inputs.append(message["data"])
                     socket.on("framesent", record_frame)
 
+                def wait_for_input(length: int) -> None:
+                    # Playwright reports a sent frame a little after the page sent it.
+                    for _ in range(100):
+                        if len("".join(inputs)) >= length:
+                            return
+                        page.wait_for_timeout(20)
+
                 page.on("websocket", record_socket)
                 page.goto(self.base_url + f"/labs/{key}")
                 page.wait_for_selector("#app:not(.hidden)")
@@ -133,6 +140,7 @@ class TerminalClipboardLabTests(ClassroomFixture):
                             }
                         }""", {"command": command, "source": source})
                     page.keyboard.press("Enter")
+                    wait_for_input(len(command) + 1)
                     self.assertEqual("".join(inputs), command + "\r", source)
                     page.wait_for_function("""marker => {
                         const b = window.clipboardTestTerminal.term.buffer.active;
@@ -152,6 +160,7 @@ class TerminalClipboardLabTests(ClassroomFixture):
                         clipboardData: data, bubbles: true, cancelable: true,
                     }));
                 }""")
+                wait_for_input(1)
                 self.assertEqual(inputs, ["\x1b[200~printf 'one'\rprintf 'two'\r\x1b[201~"])
                 textarea.press("Control+c")
                 page.close()

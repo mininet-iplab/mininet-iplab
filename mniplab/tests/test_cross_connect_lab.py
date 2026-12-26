@@ -28,9 +28,15 @@ from mniplab.errors import LinkError
 from mniplab.labhandle import LocalLabHandle
 from mniplab.net import mnIPLab
 from mniplab.tests.fakes import AUTO_EDGE_WAIT
-from mniplab.tests.labs import LabCapture, LabCase
+from mniplab.tests.labs import LabCapture, LabCase, discard_unstarted_lab
 
 LAB_KEYS = ('cxa', 'cxb', 'cxc')
+
+
+def _discard_half_built(key: str) -> None:
+    """End the Node shells of a Lab whose build was refused."""
+    for net in [net for net in mnIPLab._active_instances if net.lab_key == key]:
+        discard_unstarted_lab(net)
 
 
 def _external_lab(key: str, index: int) -> mnIPLab:
@@ -322,6 +328,7 @@ class CanvasExternalInterfaceLabTests(LabCase):
         key.start()
         self.addCleanup(key.stop)
         self.addCleanup(cleanup.emergency_cleanup, lab_key='xclash')
+        self.addCleanup(_discard_half_built, 'xclash')
 
         with self.assertRaises(LinkError) as ctx:
             self.start_draft(topology, persistent_config=False, catalog={'name': 'Clashing external'})
