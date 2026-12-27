@@ -175,10 +175,10 @@ class NetworkTestService:
 
             key, value = param.split('=', 1)
 
-            if key == 'delay':
-                config['delay'] = value if value.endswith('ms') else f'{value}ms'
-            elif key == 'jitter':
-                config['jitter'] = value if value.endswith('ms') else f'{value}ms'
+            if key in ('delay', 'jitter'):
+                if not value:
+                    raise ValueError(f'{key} needs a duration such as 10ms')
+                config[key] = _checked_duration(key, value)
             elif key == 'loss':
                 config['loss'] = value if value.endswith('%') else f'{value}%'
             elif key == 'bw':

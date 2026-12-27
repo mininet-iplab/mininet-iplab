@@ -493,6 +493,7 @@ class mnIPLabCLI(CLI):
         
         Examples:
             link_config r1 r2 delay=10ms           - Add 10ms delay
+            link_config r1 r2 delay=1s             - Add 1 second of delay (us, ms or s)
             link_config r1 r2 delay=10ms jitter=2ms - Add delay with jitter
             link_config r1 r2 loss=5               - Add 5% packet loss
             link_config r1 r2 bw=100               - Set bandwidth to 100 Mbps (uses HFSC)
