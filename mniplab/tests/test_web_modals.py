@@ -137,6 +137,44 @@ class ModalFocusTrapTests(LiveServerCase):
                 "focus was left inside the closed Link Config modal",
             )
 
+    def test_link_config_modal_shows_the_links_condition_and_clears_it(self):
+        with self.signed_in_page() as page:
+            sent = []
+            page.route("**/link/configure", lambda route: (
+                sent.append(route.request.post_data_json),
+                route.fulfill(json={"success": True, "link": "r1 <-> r2", "config": {}}),
+            ))
+            page.evaluate("""async () => {
+                const { appState } = await import('/static/js/state/app-state.js');
+                appState.labKey = 'fake';
+                appState.currentTopology = { nodes: [], links: [{
+                    source: { id: 'r1' }, target: { id: 'r2' },
+                    params: { delay: '1s', jitter: '5ms', loss: '2%', bw: 10, scheduler: 'htb' },
+                }] };
+                document.getElementById('link-node1').value = 'r1';
+                document.getElementById('link-node2').value = 'r2';
+                const menu = document.getElementById('link-context-menu');
+                menu.classList.remove('hidden');
+                menu.setAttribute('aria-hidden', 'false');
+            }""")
+            page.locator("#link-config-btn").click()
+            page.wait_for_selector("#link-modal[style*='flex']")
+
+            fields = ("delay", "jitter", "loss", "bandwidth", "scheduler")
+            shown = {field: page.input_value(f"#link-{field}") for field in fields}
+            self.assertEqual(shown, {"delay": "1s", "jitter": "5ms", "loss": "2%",
+                                     "bandwidth": "10", "scheduler": "htb"})
+
+            for field in ("delay", "jitter", "loss", "bandwidth"):
+                page.fill(f"#link-{field}", "")
+            page.click("#link-configure-btn")
+            page.wait_for_function(
+                "() => document.getElementById('link-modal').style.display === 'none'"
+            )
+
+            self.assertEqual([sent[0][field] for field in ("delay", "jitter", "loss", "bandwidth")],
+                             ["", "", "", ""])
+
     def test_create_group_modal_escaping_from_cancel_button_closes_it(self):
         with self.signed_in_page() as page:
             # Give the modal a real selection so it opens the name form.

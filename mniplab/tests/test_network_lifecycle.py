@@ -11,6 +11,7 @@ from mniplab import mnIPLab, mnIPLabCLI
 from mniplab.exabgp import BGPNeighbor
 from mniplab.utils import wait_until
 from mniplab.host import mnIPLabHost
+from mniplab.netutils import NetworkTestService
 from mniplab.router import FRRouter
 from mniplab.tests.labs import LabCase
 
@@ -37,6 +38,40 @@ class NetworkLifecycleTests(LabCase):
         # Verify router interface is up
         link_output = r1.cmd('ip link show r1-eth0')
         assert 'state UP' in link_output or 'UP' in link_output, f"Router interface down: {link_output}"
+
+    @pytest.mark.requires_ovs
+    def test_link_config_replaces_and_resets_what_the_kernel_applies(self):
+        """The record matches traffic control after a change, a partial change and a reset."""
+        net = self.lab()
+        r1, h1, s1 = net.addRouter('r1'), net.addHost('h1'), net.addSwitch('s1')
+        net.addLink(r1, h1, params1={'ip': '10.0.0.1/24'}, params2={'ip': '10.0.0.2/24'})
+        net.addLink(r1, s1, params1={'ip': '10.0.1.1/24'})
+        self.start(net)
+
+        for link in net.links:
+            ends = (link.intf1, link.intf2)
+            names = tuple(end.node.name for end in ends)
+
+            def qdiscs():
+                return [end.node.cmd(f'tc qdisc show dev {end.name}') for end in ends]
+
+            with self.subTest(link=names):
+                clean = qdiscs()
+                NetworkTestService.configure_link(
+                    net, *names, delay='100ms', bandwidth='10', scheduler='htb')
+                assert all('htb' in shown and 'delay 100ms' in shown for shown in qdiscs()), qdiscs()
+
+                NetworkTestService.configure_link(net, *names, loss='2')
+                assert all('loss 2%' in shown and 'delay' not in shown and 'htb' not in shown
+                           for shown in qdiscs()), qdiscs()
+                assert net.link_conditions.get(*names).delay is None
+
+                NetworkTestService.configure_link(net, *names)
+                assert qdiscs() == clean
+                assert not net.link_conditions.get(*names).is_impaired
+
+                NetworkTestService.configure_link(net, *names)  # a clean Link resets quietly
+
     def test_frr_config_generation(self):
         """Router with OSPF should generate ephemeral FRR config files."""
         net = self.lab()

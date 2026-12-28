@@ -360,17 +360,17 @@ class TopologyBuilderTests(unittest.TestCase):
 class TopologyPayloadContractTests(unittest.TestCase):
     """The payload keeps the field names the web UI already reads.
 
-    network-tools.js reads link.params.bw for bandwidth and link.status for
+    network-tools.js reads link.params.bw and .scheduler for bandwidth, and link.status for
     administrative state. The Link Condition rename was internal; these names
     must not change or the Link Config modal silently shows empty fields.
     """
 
-    def test_bandwidth_is_reported_as_bw_and_the_scheduler_is_not_leaked(self):
+    def test_bandwidth_is_reported_as_bw_with_its_scheduler(self):
         params = TopologyBuilder._link_params(
-            {'status': 'up', 'bandwidth': 100, 'scheduler': 'hfsc'}
+            {'status': 'up', 'bandwidth': 100, 'scheduler': 'htb'}
         )
 
-        self.assertEqual(params, {'bw': 100})
+        self.assertEqual(params, {'bw': 100, 'scheduler': 'htb'})
 
     def test_delay_jitter_and_loss_keep_their_names(self):
         params = TopologyBuilder._link_params(

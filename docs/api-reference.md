@@ -963,7 +963,8 @@ are explained in [DHCP.md](DHCP.md) and [DNS.md](DNS.md).
 
 | Command | What it does |
 | --- | --- |
-| `link_config <node1> <node2> [delay=<duration>] [jitter=<duration>] [loss=<%>] [bw=<Mbps>] [htb\|tbf]` | Set a Link Condition (HFSC scheduling unless `htb` or `tbf`). A duration is a number with `us`, `ms` or `s`; a bare number is milliseconds |
+| `link_config <node1> <node2> [delay=<duration>] [jitter=<duration>] [loss=<%>] [bw=<Mbps>] [htb\|tbf]` | Set a Link Condition (HFSC scheduling unless `htb` or `tbf`). A duration is a number with `us`, `ms` or `s`; a bare number is milliseconds. The values given replace the Link's current ones: one left out is removed |
+| `link_config <node1> <node2> reset` | Remove a Link's delay, jitter, loss and bandwidth. It stays up or down as it was |
 | `show_routes <node> [-4\|-6]` | A Node's kernel routing table, both families by default |
 | `iperf3 <server> <client> [seconds=10] [protocol=tcp\|udp] [json]` | An iperf3 test between two Nodes |
 | `show_leases <node> [4\|6]` | The Leases a Node's DHCP Service holds |

@@ -488,6 +488,10 @@ class mnIPLabCLI(CLI):
         """Configure link parameters (delay, jitter, loss, bandwidth, scheduling).
         
         Usage: link_config <node1> <node2> [delay=<duration>] [jitter=<duration>] [loss=<%>] [bw=<Mbps>] [htb|tbf]
+               link_config <node1> <node2> reset
+        
+        The values given replace the Link's current ones: one left out is removed.
+        'reset' removes them all. Neither brings a Link up or down.
         
         A duration is a number with us, ms or s; a bare number is milliseconds.
         
@@ -502,17 +506,33 @@ class mnIPLabCLI(CLI):
             link_config r1 r2 bw=100 htb           - Use HTB scheduling
             link_config r1 r2 bw=100 tbf           - Use TBF scheduling
             link_config r1 r2 delay=5ms loss=2 bw=1000  - Combine parameters
+            link_config r1 r2 reset                - Remove them all
         """
         args = line.strip().split()
         if len(args) < 3:
-            info('Usage: link_config <node1> <node2> [delay=<duration>] [jitter=<duration>] [loss=<%>] [bw=<Mbps>] [htb|tbf]\n')
+            info('Usage: link_config <node1> <node2> [delay=<duration>] [jitter=<duration>] [loss=<%>] [bw=<Mbps>] [htb|tbf]\n'
+                 '       link_config <node1> <node2> reset\n')
             return
         
         node1_name, node2_name = args[0], args[1]
         
+        if 'reset' in args[2:]:
+            if len(args) > 3:
+                info('Error: reset takes no other values\n')
+                return
+            try:
+                result = NetworkTestService.configure_link(self.mn, node1_name, node2_name)
+            except ValueError as e:
+                info(f'Error: {e}\n')
+                return
+            info(f'Link reset: {result["link"]}\n\n')
+            return
+
         # Parse parameters
         try:
             parsed_config = NetworkTestService.parse_link_config_params(args[2:])
+            if not any(parsed_config[key] for key in ('delay', 'loss', 'bw')):
+                raise ValueError('give a delay, loss or bw, or reset')
         except ValueError as e:
             info(f'Error: {e}\n')
             return

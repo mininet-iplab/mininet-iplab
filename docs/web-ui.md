@@ -1394,7 +1394,9 @@ POST /api/labs/{key}/switches/{switch}/ports/{port}/vlan   {"mode": "access|trun
 ```
 
 The `link` routes set Link Conditions, as **Configure Link** and
-`link_config` do. The `test` routes are kept for scripts. The **Network
+`link_config` do. `link/configure` replaces a Link's delay, jitter, loss
+and bandwidth: one left out or empty is removed, so sending none resets the
+Link, without bringing it up or down. The `test` routes are kept for scripts. The **Network
 Tools** dialog's Ping, Traceroute and Iperf3 tabs stream through the
 [Network Tools feed](#websocket-feeds-and-terminal-access) instead, so
 their output shows as it is printed and they can be stopped; the `ping`,

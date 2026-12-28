@@ -425,17 +425,12 @@ export class NetworkConsole {
                 (l.source.id === node2 && l.target.id === node1)
             );
 
-            if (link && link.params) {
-                document.getElementById('link-delay').value = link.params.delay || '';
-                document.getElementById('link-jitter').value = link.params.jitter || '';
-                document.getElementById('link-loss').value = link.params.loss || '';
-                document.getElementById('link-bandwidth').value = link.params.bw || '';
-            } else {
-                document.getElementById('link-delay').value = '';
-                document.getElementById('link-jitter').value = '';
-                document.getElementById('link-loss').value = '';
-                document.getElementById('link-bandwidth').value = '';
-            }
+            const params = link?.params || {};
+            document.getElementById('link-delay').value = params.delay || '';
+            document.getElementById('link-jitter').value = params.jitter || '';
+            document.getElementById('link-loss').value = params.loss || '';
+            document.getElementById('link-bandwidth').value = params.bw || '';
+            document.getElementById('link-scheduler').value = params.scheduler || 'hfsc';
         }
     }
 

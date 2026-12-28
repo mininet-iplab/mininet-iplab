@@ -60,6 +60,7 @@ class TopologyBuilder:
         }
         if "bandwidth" in condition:
             params["bw"] = condition["bandwidth"]
+            params["scheduler"] = condition["scheduler"]
         return params
 
     @staticmethod

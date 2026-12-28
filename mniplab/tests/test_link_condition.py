@@ -1,7 +1,7 @@
 """Unit tests for Link Condition — the administrative and quality state of a Link."""
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from mniplab.errors import LinkError
 from mniplab.link_condition import (
@@ -406,9 +406,19 @@ class _StubTCIntf:
         self.name = name
         self.applied = []
         self.tc_failure = None
+        self.qdisc = 'qdisc noqueue 0: root refcnt 2'
+
+    def tc(self, command):
+        if 'qdisc show' in command:
+            return self.qdisc
+        if self.tc_failure:
+            return self.tc_failure
+        self.qdisc = 'qdisc noqueue 0: root refcnt 2'
+        return ''
 
     def config(self, **params):
         self.applied.append(params)
+        self.qdisc = 'qdisc netem 10: root refcnt 9 limit 1000'
         return {'tcoutputs': [self.tc_failure] if self.tc_failure else ['', '']}
 
 
@@ -490,6 +500,107 @@ class ImpairmentWriteThroughTests(unittest.TestCase):
         self._configure(lab, delay='10ms')
 
         self.assertEqual(lab.link_conditions.get('r1', 'r2').status, 'down')
+
+    def test_a_value_left_out_is_dropped_from_the_record(self):
+        # Traffic control replaces the whole qdisc, so the record must too.
+        lab = self._lab()
+        self._configure(lab, delay='100ms', jitter='5ms', bandwidth='10', scheduler='htb')
+
+        self._configure(lab, loss='2')
+
+        condition = lab.link_conditions.get('r1', 'r2')
+        self.assertEqual(condition.loss, '2%')
+        self.assertIsNone(condition.delay)
+        self.assertIsNone(condition.jitter)
+        self.assertIsNone(condition.bandwidth)
+        self.assertEqual(condition.scheduler, 'hfsc')
+
+    def test_no_values_reset_both_ends_and_the_record(self):
+        # The web form sends an empty string for a cleared field; loss=0 alone
+        # is also nothing to apply, and Mininet would silently ignore it.
+        for cleared in ({}, {'delay': '', 'jitter': '', 'loss': '', 'bandwidth': ''}, {'loss': '0'}):
+            with self.subTest(cleared=cleared):
+                lab = self._lab()
+                self._configure(lab, delay='100ms', loss='5')
+
+                result = self._configure(lab, **cleared)
+
+                self.assertEqual(result['config'], {})
+                self.assertFalse(lab.link_conditions.get('r1', 'r2').is_impaired)
+                for intf in (self.intf1, self.intf2):
+                    self.assertIn('noqueue', intf.qdisc)
+
+    def test_a_reset_leaves_the_link_down(self):
+        lab = self._lab()
+        self._configure(lab, delay='100ms')
+        lab.link_conditions.set_status('r1', 'r2', 'down')
+
+        self._configure(lab)
+
+        self.assertEqual(lab.link_conditions.get('r1', 'r2').status, 'down')
+
+    def test_a_reset_of_a_clean_link_deletes_nothing(self):
+        # The kernel refuses to delete its own default qdisc.
+        lab = self._lab()
+        self.intf1.tc_failure = self.intf2.tc_failure = 'Error: Cannot delete qdisc with handle of zero.'
+
+        self.assertTrue(self._configure(lab)['success'])
+
+    def test_a_failed_reset_raises_and_keeps_the_record(self):
+        lab = self._lab()
+        self._configure(lab, delay='100ms')
+        self.intf2.tc_failure = 'RTNETLINK answers: Operation not permitted'
+
+        with self.assertRaises(ValueError) as ctx:
+            self._configure(lab)
+
+        self.assertIn('Operation not permitted', str(ctx.exception))
+        self.assertEqual(lab.link_conditions.get('r1', 'r2').delay, '100ms')
+
+    def test_values_mininet_would_ignore_are_refused(self):
+        for kwargs, words in (({'loss': '101'}, 'loss needs'), ({'loss': '-1'}, 'loss needs'),
+                              ({'loss': 'some'}, 'loss needs'), ({'bandwidth': '1001'}, 'bandwidth needs'),
+                              ({'bandwidth': '0'}, 'bandwidth needs'), ({'bandwidth': 'fast'}, 'bandwidth needs')):
+            with self.subTest(**kwargs):
+                lab = self._lab()
+
+                with self.assertRaises(ValueError) as ctx:
+                    self._configure(lab, **kwargs)
+
+                self.assertIn(words, str(ctx.exception))
+                self.assertEqual(self.intf1.applied, [])
+
+
+class LinkConfigPromptTests(unittest.TestCase):
+    """link_config at the Lab Prompt."""
+
+    def _run(self, line):
+        from mniplab.cli import mnIPLabCLI
+        with patch('mniplab.cli.NetworkTestService.configure_link',
+                   return_value={'link': 'r1 <-> r2', 'config': {}}) as configure, \
+                patch('mniplab.cli.info') as info:
+            mnIPLabCLI.do_link_config(Mock(), line)
+        return configure, ''.join(call.args[0] for call in info.call_args_list)
+
+    def test_reset_applies_no_values(self):
+        configure, printed = self._run('r1 r2 reset')
+
+        self.assertEqual(configure.call_args.kwargs, {})
+        self.assertIn('Link reset: r1 <-> r2', printed)
+
+    def test_reset_takes_nothing_else(self):
+        configure, printed = self._run('r1 r2 reset delay=10ms')
+
+        configure.assert_not_called()
+        self.assertIn('Error: reset takes no other values', printed)
+
+    def test_a_scheduler_or_empty_value_alone_is_not_a_reset(self):
+        for line in ('r1 r2 htb', 'r1 r2 bw='):
+            with self.subTest(line=line):
+                configure, printed = self._run(line)
+
+                configure.assert_not_called()
+                self.assertIn('Error: give a delay, loss or bw, or reset', printed)
 
 
 class ImpairmentParsingTests(unittest.TestCase):
