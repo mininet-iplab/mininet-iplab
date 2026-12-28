@@ -284,7 +284,7 @@ class RealClassroomJourneyTests(ClassroomJourney):
                 running.get_by_role("menuitem", name="Configure link", exact=True),
             )
             dialog = running.get_by_role("dialog", name="Configure Link", exact=True)
-            enter_text(running, dialog.get_by_label("Delay (ms):"), delay)
+            enter_text(running, dialog.get_by_label("Delay:"), delay)
             activate(running, dialog.get_by_role("button", name="Apply Configuration"))
             expect(dialog).to_be_hidden()
         activate(running, running.get_by_role("link", name="Lab Authoring", exact=True))

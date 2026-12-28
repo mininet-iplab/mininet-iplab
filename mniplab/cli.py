@@ -487,13 +487,15 @@ class mnIPLabCLI(CLI):
     def do_link_config(self, line: str) -> None:
         """Configure link parameters (delay, jitter, loss, bandwidth, scheduling).
         
-        Usage: link_config <node1> <node2> [delay=<ms>] [jitter=<ms>] [loss=<%>] [bw=<Mbps>] [htb|tbf]
+        Usage: link_config <node1> <node2> [delay=<duration>] [jitter=<duration>] [loss=<%>] [bw=<Mbps>] [htb|tbf]
+        
+        A duration is a number with us, ms or s; a bare number is milliseconds.
         
         Scheduling: HFSC is used by default. Specify 'htb' or 'tbf' to use alternative schedulers.
         
         Examples:
             link_config r1 r2 delay=10ms           - Add 10ms delay
-            link_config r1 r2 delay=1s             - Add 1 second of delay (us, ms or s)
+            link_config r1 r2 delay=1s             - Add 1 second of delay
             link_config r1 r2 delay=10ms jitter=2ms - Add delay with jitter
             link_config r1 r2 loss=5               - Add 5% packet loss
             link_config r1 r2 bw=100               - Set bandwidth to 100 Mbps (uses HFSC)
@@ -503,7 +505,7 @@ class mnIPLabCLI(CLI):
         """
         args = line.strip().split()
         if len(args) < 3:
-            info('Usage: link_config <node1> <node2> [delay=<ms>] [jitter=<ms>] [loss=<%>] [bw=<Mbps>] [htb|tbf]\n')
+            info('Usage: link_config <node1> <node2> [delay=<duration>] [jitter=<duration>] [loss=<%>] [bw=<Mbps>] [htb|tbf]\n')
             return
         
         node1_name, node2_name = args[0], args[1]
